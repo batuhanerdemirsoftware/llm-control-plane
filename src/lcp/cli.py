@@ -61,7 +61,7 @@ def _bench(args: argparse.Namespace) -> int:
     catalog = load_catalog(settings.catalog_path, settings.pricing_path)
     run = run_bench(
         args.gateway, settings.database_url, resolve_pepper(settings.key_pepper, settings.keys_dir), catalog,
-        args.data, args.out, args.models or None, args.limit, args.concurrency, args.judge,
+        args.data, args.out, args.models or None, args.limit, args.concurrency, args.judge, publish=not args.dry_run,
     )  # fmt: skip
     print((args.out / f"{run['run_id']}.md").read_text())
     return 0
@@ -148,6 +148,9 @@ def main(argv: list[str] | None = None) -> int:
     bn.add_argument("--limit", type=int, help="items per task (default: all)")
     bn.add_argument("--concurrency", type=int, default=32)
     bn.add_argument("--judge", help="also ask this model to judge answers (secondary signal)")
+    bn.add_argument(
+        "--dry-run", action="store_true", help="score and write the report, but keep the stored leaderboard"
+    )
     bn.set_defaults(func=_bench)
     au = sub.add_parser("audit", help="replay the workload before/after and write the cost & safety report")
     au.add_argument("--gateway", default=gateway_url)

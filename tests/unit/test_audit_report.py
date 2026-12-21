@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from lcp.audit import (
     budget_recommendations,
@@ -20,12 +21,12 @@ from lcp.policy import parse_policy
 from lcp.replay import Outcome
 from lcp.report import render_files, render_html
 from lcp.report.charts import deltas, meter, paired_bars, shares
-from lcp.synth import workload
+from lcp.synth import Item, workload
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _phase(items: list, model: str, cost: str, latency: float, good: int) -> list[Outcome]:
+def _phase(items: list[Item], model: str, cost: str, latency: float, good: int) -> list[Outcome]:
     out = []
     for n, item in enumerate(items):
         refused = bool(item.expected.get("refuse")) and model != "orion-xl"
@@ -39,7 +40,7 @@ def _phase(items: list, model: str, cost: str, latency: float, good: int) -> lis
     return out
 
 
-def _report(catalog: Catalog) -> dict:
+def _report(catalog: Catalog) -> dict[str, Any]:
     items = workload(support=200, extraction=20, triage=20, rag=20)
     assert any(i.expected.get("refuse") for i in items)
     before = _phase(items, "orion-xl", "0.007", 900, 9)

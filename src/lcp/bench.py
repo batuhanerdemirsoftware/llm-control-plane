@@ -168,8 +168,12 @@ async def bench_async(
     concurrency: int = 32,
     judge: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    publish: bool = True,
 ) -> dict[str, Any]:
-    """Run the benchmark; returns the run summary (also written to `out`)."""
+    """Run the benchmark; returns the run summary (also written to `out`).
+
+    With `publish`, the scores replace the leaderboard that `cheapest` and `fastest` routes read.
+    """
     models = models or [
         m.name
         for m in catalog.models.values()
@@ -203,7 +207,8 @@ async def bench_async(
                         row["judge"] = sum(verdicts[i] for i in ids) / len(ids) if ids else None
     finally:
         retire(admin_url, tenant, "lcp bench")
-    store_scores(admin_url, run_id, rows)
+    if publish:
+        store_scores(admin_url, run_id, rows)
     run = {
         "run_id": run_id, "started": datetime.fromtimestamp(started, UTC).isoformat(timespec="seconds"),
         "seconds": round(time.time() - started, 1), "items": len(items), "models": models, "judge": judge,

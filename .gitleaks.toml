@@ -1,0 +1,13 @@
+# Default rules, plus an allow-list for values that are fake on purpose. Keep each entry exact.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake credentials used as test input for the secret detector, and the simulator's demo tokens"
+regexTarget = "match"
+regexes = [
+  '''AKIAABCDEFGHIJKLMNOP''',            # tests/unit/test_guardrails.py: the AWS-key pattern the detector must catch
+  '''sk-abcdefghijklmnopqrstuvwxyz0123''', # same test: an OpenAI-style key pattern
+  '''sim-provider-key''',                # .env.example: the bundled simulator's API key (not a real provider)
+  '''sim-admin-token''',                 # .env.example: the simulator's fault-injection token
+]

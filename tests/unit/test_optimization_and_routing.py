@@ -129,7 +129,8 @@ def test_breaker_opens_half_opens_and_closes() -> None:
     now[0] = 12
     assert breaker.allow()
     breaker.record_success()
-    assert breaker.state is BreakerState.CLOSED and breaker.opened_count == 2
+    state: BreakerState = breaker.state  # mypy narrowed the property to OPEN above
+    assert state is BreakerState.CLOSED and breaker.opened_count == 2
 
 
 def test_retries_honour_retry_after_and_stop_on_permanent_errors() -> None:

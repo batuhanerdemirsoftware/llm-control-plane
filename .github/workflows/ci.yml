@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_FROZEN: "1"
+
+jobs:
+  lint:
+    name: Lint and types
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run mypy
+
+  test:
+    name: Tests (PostgreSQL 16 + pgvector)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cp .env.example .env
+      - name: Unit + integration tests with coverage (fails under 80 %)
+        run: docker compose --profile tests run --rm --build tests pytest --cov
+      - if: always()
+        run: docker compose --profile tests down -v
+
+  security:
+    name: Secret scan & dependency audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scan the full history, not just the last commit
+      - name: gitleaks (full git history)
+        run: >-
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git /repo --redact --verbose --exit-code 1 --config /repo/.gitleaks.toml
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - name: pip-audit (runtime dependencies, from the lock file)
+        run: |
+          uv export --no-dev --no-emit-project --format requirements-txt > /tmp/requirements.txt
+          uv run --only-group dev pip-audit --strict --require-hashes --disable-pip -r /tmp/requirements.txt
+
+  smoke:
+    name: Compose smoke test, benchmark and audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          cp .env.example .env
+          sed -i 's#^OTEL_EXPORTER_OTLP_ENDPOINT=.*#OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318#' .env
+      - run: docker compose --profile obs up -d --build --wait
+      - name: Health, guardrails, authentication, isolation, short benchmark and audit
+        run: ./scripts/smoke.sh
+      - name: One trace spans the gateway and the simulated provider
+        run: |
+          sleep 5
+          curl -fsS localhost:16686/api/services | jq -e '.data | index("lcp-gateway") and index("simulated-providers")'
+      - name: Prometheus scrapes the gateway
+        run: |
+          curl -fsS --retry 10 --retry-delay 2 --retry-all-errors 'localhost:9090/api/v1/query?query=up{job="lcp-gateway"}' \
+            | jq -e '.data.result[0].value[1] == "1"'
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports
+          path: reports/
+          if-no-files-found: ignore
+      - if: failure()
+        run: docker compose --profile obs logs --no-color
+      - if: always()
+        run: docker compose --profile obs --profile tools down -v

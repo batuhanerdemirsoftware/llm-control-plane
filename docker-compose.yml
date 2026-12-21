@@ -2,7 +2,7 @@
 #   gateway (OpenAI-compatible)  http://127.0.0.1:8760/v1
 #   admin UI                      http://127.0.0.1:8761   (passwords: docker compose exec oidc cat /idp/oidc-users.json)
 #   local OIDC provider           http://127.0.0.1:8762
-# Optional: docker compose --profile obs up -d    Jaeger http://localhost:16686, Prometheus http://localhost:9090
+# Optional: OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 in .env, then docker compose --profile obs up -d    Jaeger http://localhost:16686, Prometheus http://localhost:9090
 name: lcp
 
 x-app: &app
