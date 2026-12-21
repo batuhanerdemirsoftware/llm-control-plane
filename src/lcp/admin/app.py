@@ -503,21 +503,27 @@ def create_app(
         return RedirectResponse("/keys", status_code=303)
 
     # ------------------------------------------------------------------------------ policies
-    @app.get("/policy")
-    async def policy(request: Request) -> Response:
-        _user, tenant, role = await tenant_for(request)
+    async def policy_page(
+        request: Request, tenant: str, role: Role, draft: dict[str, Any] | None = None, status: int = 200
+    ) -> Response:
+        # A checked draft is rendered in the POST's own response: the document and its dry-run do not fit in the
+        # 4 KB session cookie, which browsers drop silently when it is larger.
         async with request.app.state.pool.connection() as conn:
             versions = await q.policies(conn, tenant)
         active = next((p for p in versions if p["is_active"]), None)
-        draft = request.session.pop("policy_draft", None)
         return page(request, "policy.html.j2", {
             "title": "Policy", **await chrome(request, tenant, role), "versions": versions, "active": active,
             "draft": draft or {"text": active["document"] if active else "", "note": ""},
-        })  # fmt: skip
+        }, status)  # fmt: skip
+
+    @app.get("/policy")
+    async def policy(request: Request) -> Response:
+        _user, tenant, role = await tenant_for(request)
+        return await policy_page(request, tenant, role)
 
     @app.post("/policy")
     async def policy_submit(request: Request) -> Response:
-        user, tenant, _role = await tenant_for(request, Role.admin)
+        user, tenant, role = await tenant_for(request, Role.admin)
         data = await form(request)
         text, note, intent = data.get("document", ""), data.get("note", "").strip()[:200], data.get("intent", "check")
         catalog: Catalog = request.app.state.catalog
@@ -526,8 +532,7 @@ def create_app(
             candidate = parse_policy(text, catalog)
         except PolicyError as exc:
             draft["problems"] = exc.problems
-            request.session["policy_draft"] = draft
-            return RedirectResponse("/policy", status_code=303)
+            return await policy_page(request, tenant, role, draft, 422)
         async with request.app.state.pool.connection() as conn:
             versions = await q.policies(conn, tenant)
             active = next((p for p in versions if p["is_active"]), None)
@@ -547,8 +552,7 @@ def create_app(
                     version = await activate_new(conn, tenant, text, note, user.email, summary)
                     flash(request, f"Version {version} is active. Gateways pick it up within 5 seconds.")
                     return RedirectResponse("/policy", status_code=303)
-        request.session["policy_draft"] = draft
-        return RedirectResponse("/policy#check", status_code=303)
+        return await policy_page(request, tenant, role, draft, 422 if draft.get("problems") else 200)
 
     @app.post("/policy/{version}/activate")
     async def policy_activate(request: Request, version: int) -> Response:

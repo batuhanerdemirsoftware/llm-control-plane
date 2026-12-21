@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+/*FONTS*/
+:root { --paper: #F5F6F3; --ink: #1B2130; --muted: #5B6372; --rule: #D6D9DE; --before: #A8601F; --after: #2A46C8; --tint: #E9ECF4; }
+* { box-sizing: border-box; margin: 0; }
+html, body { width: 1600px; height: 1000px; overflow: hidden; }
+body { zoom: {{scale}}; background: var(--paper); color: var(--ink); font-family: Archivo, sans-serif; padding: 76px 96px 64px; display: flex; flex-direction: column; }
+.top { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 3px solid var(--ink); padding-bottom: 22px; }
+.mark { font-size: 54px; font-weight: 800; letter-spacing: -0.02em; }
+.run { font-size: 32px; font-weight: 500; color: var(--muted); }
+.label { margin-top: 44px; font-size: 46px; font-weight: 500; color: var(--muted); }
+.reading { display: flex; align-items: baseline; gap: 44px; margin-top: 6px; line-height: 1; }
+.was { font-size: 140px; font-weight: 700; color: var(--before); letter-spacing: -0.03em; }
+.arrow { font-size: 96px; font-weight: 500; color: var(--muted); align-self: center; }
+.now { font-size: 220px; font-weight: 800; color: var(--after); letter-spacing: -0.04em; }
+.meter { position: relative; margin-top: 30px; height: 110px; }
+.bar { position: absolute; left: 0; height: 28px; border-radius: 0 4px 4px 0; }
+.bar.b { top: 0; background: var(--before); }
+.bar.a { top: 36px; background: var(--after); }
+.scale { position: absolute; left: 0; right: 0; top: 70px; border-top: 2px solid var(--ink); }
+.scale span { position: absolute; top: 0; height: 12px; border-left: 2px solid var(--ink); font-size: 22px; color: var(--muted); padding: 12px 0 0 6px; white-space: nowrap; }
+.scale span:last-child { border-left: 0; border-right: 2px solid var(--ink); padding: 12px 6px 0 0; transform: translateX(-100%); }
+.facts { display: grid; grid-template-columns: 1fr 1.3fr 1fr; margin-top: auto; border-top: 2px solid var(--rule); }
+.facts div { padding: 26px 32px 0 0; }
+.facts div + div { padding-left: 32px; border-left: 2px solid var(--rule); }
+.facts strong { display: block; white-space: nowrap; font-size: 72px; font-weight: 800; letter-spacing: -0.03em; line-height: 1; }
+.facts span { display: block; margin-top: 12px; font-size: 30px; color: var(--muted); line-height: 1.2; }
+.foot { margin-top: 30px; font-size: 28px; color: var(--muted); }
+.foot b { color: var(--ink); font-weight: 700; }
+</style>
+</head>
+<body>
+  <div class="top"><span class="mark">LLM Control Plane</span><span class="run">Cost &amp; safety audit, {{n}} requests</span></div>
+  <p class="label">Cost per 1,000 requests, simulated providers</p>
+  <div class="reading"><span class="was">{{cost_b}}</span><span class="arrow">→</span><span class="now">{{cost_a}}</span></div>
+  <div class="meter" aria-hidden="true">
+    <div class="bar b" style="width: {{w_b}}"></div>
+    <div class="bar a" style="width: {{w_a}}"></div>
+    <div class="scale">{{ticks}}</div>
+  </div>
+  <div class="facts">
+    <div><strong>{{leaks}}</strong><span>{{leaks_of}}</span></div>
+    <div><strong>{{p95}}</strong><span>p95 latency</span></div>
+    <div><strong>{{cache}}</strong><span>answered from a tenant-scoped cache</span></div>
+  </div>
+  <p class="foot"><b>One OpenAI-compatible endpoint</b> that routes, caches, guards and budgets every model call.</p>
+</body>
+</html>

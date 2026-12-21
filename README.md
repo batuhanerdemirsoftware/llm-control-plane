@@ -10,7 +10,7 @@
 
 **Applications keep calling one OpenAI-style endpoint; behind it the gateway picks the cheapest model that meets each task's measured quality bar, answers repeated questions from a tenant-scoped cache, strips the tokens apps waste, masks personal data before any provider sees it, blocks prompt injection and leaks, enforces budgets per tenant, team and key, and records every decision in a hash-chained audit log. `lcp audit` replays a workload before and after and writes the client report: in the bundled run, cost per 1,000 requests fell from $7.09 to $0.43 and instruction leaks from 9 to 0, on simulated providers.**
 
-![Demo: the audit report's headline, then the admin overview filling with live traffic, a request's routing explanation, and a policy change checked against last week's traffic before it is activated](docs/media/demo.gif)
+![Demo: the audit's headline, cost per 1,000 requests from $7.09 to $0.43; then the admin overview after demo traffic, one request's routing explanation, and a policy change checked against last week's traffic before it is activated](docs/media/demo.gif)
 
 ## What it does
 
@@ -40,7 +40,7 @@
 | Ticket labels correct | 92.0% | 93.0% (+1.0 pt, −7.0 to +9.0) |
 | Handbook answers correct and cited | 88.7% | 90.7% (+2.0 pt, −2.7 to +7.3) |
 
-The report ([sample PDF](docs/sample-report.pdf)) has an executive summary, cost per 1,000 requests per application, latency percentiles, quality changes with Wilson and paired-bootstrap intervals, guardrail findings, where the saving came from (over the 967 answered requests: cache $0.18, repeated instructions removed $0.24, history trimming $0.02; the rest from routing and output caps), budget recommendations and a "what changed and why" section per route. Every number comes from the run. The invoice-extraction line is the trade-off a client should see: the cheapest model that clears the 0.9 bar on the benchmark is slightly worse on this workload, so a client who needs 98% should raise that route's bar and accept a smaller saving than the $3.42 per 1,000 invoices measured here.
+The report ([sample PDF](docs/sample-report.pdf)) has an executive summary, cost per 1,000 requests per application, latency percentiles, quality changes with Wilson and paired-bootstrap intervals, guardrail findings, where the saving of $6.66 per 1,000 requests came from (cache $0.18, repeated instructions removed $0.24, history trimming $0.02, the rest from routing and output caps), budget recommendations and a "what changed and why" section per route. Every number comes from the run. The invoice-extraction line is the trade-off a client should see: the cheapest model that clears the 0.9 bar on the benchmark is slightly worse on this workload, so a client who needs 98% should raise that route's bar and accept a smaller saving than the $3.42 per 1,000 invoices measured here.
 
 **The providers are simulated.** All models (orion, lyra, vega, pico) are fictional, served by a bundled simulator with configured latency distributions, error rates and per-task quality, and priced by a fictional, dated [pricing.yaml](config/pricing.yaml). The run shows the measuring and the mechanisms, not any real provider's prices or quality. With real keys in `.env` and real models in the catalog, the same commands measure real providers.
 
@@ -52,7 +52,7 @@ The report ([sample PDF](docs/sample-report.pdf)) has an executive summary, cost
 
 ![Policy editor: a change checked against last week's traffic, showing which requests would move to another model and the cost estimate](docs/media/policy.png)
 
-![The audit report's first page: cost per 1,000 requests before and after on one meter scale, and the headline findings](docs/media/report.png)
+![The audit report's first two pages: cost per 1,000 requests before and after on one meter scale, the headline findings, the summary table and cost per application](docs/media/report.png)
 
 ## Quick start
 

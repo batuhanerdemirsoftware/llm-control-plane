@@ -191,3 +191,34 @@ def test_rate_limiter_and_concurrency() -> None:
     assert limiter.acquire("c", 1) and not limiter.acquire("c", 1)
     limiter.release("c")
     assert limiter.acquire("c", 1)
+
+
+def test_dry_run_compares_planned_models_not_served_ones(catalog: Catalog) -> None:
+    from lcp.admin.dryrun import dry_run
+
+    text = (ROOT / "config/policies/ledgerleaf.yaml").read_text()
+    policy = parse_policy(text, catalog)
+    book = QualityBook({
+        ("lyra-swift", "extraction"): QualityScore(0.95, 0.89, 0.99, 60),
+        ("orion-xl", "extraction"): QualityScore(1.0, 0.94, 1.0, 60),
+    })  # fmt: skip
+    router = Router(catalog, book, LatencyBook())
+    stored = {"task": "chat", "prompt_tokens": 400, "turns": 1, "language": "en"}
+
+    def row(i: int, route: str, served: str) -> dict[str, object]:
+        signals = {**stored, "task": "extraction", "has_schema": True} if route == "extraction" else stored
+        return {"id": i, "route": route, "model_served": served, "status": "ok", "cost_usd": "0.001",
+                "prompt_tokens": 400, "completion_tokens": 80, "signals": signals, "guardrails": [], "cache": "miss"}  # fmt: skip
+
+    # escalated, cached and fallback rows served by other models than the plan's first one
+    rows = [row(1, "support-bot", "orion-xl"), row(2, "support-bot", "lyra-swift"), row(3, "extraction", "orion-xl")]
+    same = dry_run(rows, policy, policy, router)
+    assert same.requests == 3 and same.changed == 0 and same.estimated_cost == same.estimated_current
+
+    stricter = parse_policy(
+        text.replace("min_quality: {extraction: 0.9, default: 0.9}", "min_quality: {extraction: 0.97, default: 0.9}"),
+        catalog,
+    )
+    moved = dry_run(rows, policy, stricter, router)
+    assert moved.changed == 1 and moved.model_changes[("lyra-swift", "orion-xl")] == 1
+    assert moved.estimated_cost > moved.estimated_current

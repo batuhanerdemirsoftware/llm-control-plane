@@ -139,14 +139,16 @@ async def test_policy_check_dry_run_then_activate(admin: Admin, harness: Harness
     await admin.sign_in("jonas.berger@ledgerleaf.example")
     current = harness.sql("select document from lcp.policies where tenant_id = 'ledgerleaf' and is_active")[0][0]
     broken = await admin.post("/policy", {"document": current + "\n  oops: [", "intent": "check"})
-    assert "Not saved: fix these first" in (await admin.client.get(broken.headers["location"].split("#")[0])).text
+    assert broken.status_code == 422 and "Not saved: fix these first" in broken.text
     changed = current.replace("models: [vega-lite, orion-mini, lyra-swift, orion-xl]", "models: [lyra-swift]")
     assert changed != current
-    await admin.post("/policy", {"document": changed, "intent": "check"})
-    page = (await admin.client.get("/policy")).text
-    assert "Dry-run over the last 7 days" in page and "to lyra-swift" in page
+    checked = await admin.post("/policy", {"document": changed, "intent": "check"})
+    assert checked.status_code == 200
+    assert "Dry-run over the last 7 days" in checked.text and "to lyra-swift" in checked.text
+    # browsers drop cookies over 4 KB without an error: nothing the admin UI sets may come near that
+    assert all(len(c) < 4000 for c in checked.headers.get_list("set-cookie"))
     no_note = await admin.post("/policy", {"document": changed, "intent": "save"})
-    assert "Describe the change" in (await admin.client.get(no_note.headers["location"].split("#")[0])).text
+    assert no_note.status_code == 422 and "Describe the change" in no_note.text
     await admin.post("/policy", {"document": changed, "intent": "save", "note": "triage on lyra-swift only"})
     assert harness.sql("select version from lcp.policies where tenant_id = 'ledgerleaf' and is_active") == [(2,)]
     await admin.post("/policy/1/activate", {})

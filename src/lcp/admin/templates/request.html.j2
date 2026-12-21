@@ -27,7 +27,11 @@
   {% for g in r.guardrails %}<p><span class="act {{ g.action }}">{{ g.action }}</span> {{ g.stage }} {{ g.rule.replace('_', ' ') }}: {{ g.detail }}</p>{% else %}<p class="empty">None fired.</p>{% endfor %}
   {% if r.optimization %}
   <h2>Token optimization</h2>
-  <dl class="kv">{% for k, v in r.optimization.items() %}<dt>{{ k.replace('_', ' ') }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+  {% set saved_t = r.optimization.get('saved_tokens') or {} %}{% set saved_u = r.optimization.get('saved_usd') or {} %}
+  <dl class="kv">
+    {% for technique, tokens in saved_t.items() %}<dt>{{ {'dedupe': 'repeated instructions removed', 'trim': 'history trimmed'}.get(technique, technique) }}</dt><dd>{{ tokens | num }} tokens{% if saved_u.get(technique) %}, {{ saved_u[technique] | usd }}{% endif %}</dd>{% endfor %}
+    {% for k, v in r.optimization.items() if k not in ('saved_tokens', 'saved_usd') %}<dt>{{ k.replace('_', ' ') }}</dt><dd>{{ v }}</dd>{% endfor %}
+  </dl>
   {% endif %}
 </section>
 </div>

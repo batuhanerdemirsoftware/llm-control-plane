@@ -2,8 +2,10 @@
 
 The gateway does not store prompts, so the dry-run replays what it does store for every request: the route, the
 routing signals (task, prompt tokens, schema, tools, language) and the guardrail findings. For each request it
-resolves the route in the candidate policy, plans the models with the same router the gateway uses, estimates
-the cost on the first planned model, and maps each recorded finding to the candidate's action for that rule.
+plans the models under the current and the candidate policy with the same router the gateway uses, compares
+the first planned models (not the model that served the request, which includes escalations, fallbacks and cache
+hits), estimates the cost of both on the stored token counts, and maps each recorded finding to the candidate's
+action for that rule.
 It cannot know how a different model would have answered, so cascade escalations and output checks that
 depend on the new answer are outside it; the screen says so.
 """
@@ -75,7 +77,14 @@ def dry_run(rows: list[dict[str, Any]], current: Policy, candidate: Policy, rout
         plan = router.plan(route, candidate, signals, route.optimize.max_output_tokens)
         reasons.extend(plan.reasons)
         new_model = next(iter(plan.models or plan.fallback), None)
-        old_model = row["model_served"] or "-"
+        old_model = "-"
+        if old_resolved is not None:
+            old_route_obj = old_resolved[1]
+            old_plan = router.plan(
+                old_route_obj, current, _signals(row["signals"], old_route_obj.task),
+                old_route_obj.optimize.max_output_tokens,
+            )  # fmt: skip
+            old_model = next(iter(old_plan.models or old_plan.fallback), None) or "-"
         if new_model is None:
             result.no_model += 1
             continue
@@ -86,8 +95,9 @@ def dry_run(rows: list[dict[str, Any]], current: Policy, candidate: Policy, rout
             new_model, signals.prompt_tokens, expected_output or route.optimize.max_output_tokens or 300
         )
         result.estimated_cost += estimate or Decimal(0)
-        if old_model != "-":
-            current_estimate = router.catalog.cost(old_model, signals.prompt_tokens, expected_output or 300)
+        if old_model != "-" and old_resolved is not None:
+            old_cap = old_resolved[1].optimize.max_output_tokens
+            current_estimate = router.catalog.cost(old_model, signals.prompt_tokens, expected_output or old_cap or 300)
             result.estimated_current += current_estimate or Decimal(0)
         old_route = old_resolved[1] if old_resolved else None
         old_cache = "on" if old_route and (old_route.cache.exact or old_route.cache.semantic) else "off"
