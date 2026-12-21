@@ -12,6 +12,7 @@ the measuring and routing machinery, not the quality of any real model.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import secrets
 import time
@@ -21,6 +22,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import httpx
 import psycopg
 
 from lcp.catalog import Catalog
@@ -51,12 +53,18 @@ def bench_policy(models: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _route_for(key: str, route: str, _item: Item) -> tuple[str, str]:
+    return key, route
+
+
 def load_sets(root: Path, tasks: tuple[str, ...] = TASKS, limit: int | None = None) -> dict[str, list[Item]]:
     """The benchmark sets from `data/bench`."""
     return {t: read_items(root / f"{t}.jsonl")[:limit] for t in tasks}
 
 
-async def _judge(base_url: str, key: str, judge: str, outcomes: list[Outcome]) -> dict[str, float]:
+async def _judge(
+    base_url: str, key: str, judge: str, outcomes: list[Outcome], transport: httpx.AsyncBaseTransport | None = None
+) -> dict[str, float]:
     """Share of answers the judge model labels "correct", per item id (secondary signal only)."""
     items = []
     for o in outcomes:
@@ -74,7 +82,7 @@ async def _judge(base_url: str, key: str, judge: str, outcomes: list[Outcome]) -
                 max_tokens=5,
             )
         )
-    judged = await replay(base_url, items, lambda _: (key, f"m-{judge}"), concurrency=16)
+    judged = await replay(base_url, items, lambda _: (key, f"m-{judge}"), concurrency=16, transport=transport)
     return {o.item.id.removeprefix("judge-"): float(o.text.strip().lower().startswith("correct")) for o in judged}
 
 
@@ -143,7 +151,12 @@ def markdown(run: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run_bench(
+def run_bench(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    """Run the benchmark (blocking); see `bench_async`."""
+    return asyncio.run(bench_async(*args, **kwargs))
+
+
+async def bench_async(
     base_url: str,
     admin_url: str,
     pepper: str,
@@ -154,6 +167,7 @@ def run_bench(
     limit: int | None = None,
     concurrency: int = 32,
     judge: str | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
     """Run the benchmark; returns the run summary (also written to `out`)."""
     models = models or [
@@ -177,11 +191,12 @@ def run_bench(
     by_model: dict[str, list[Outcome]] = {}
     try:
         for model in models:
-            by_model[model] = asyncio.run(replay(base_url, items, lambda _, m=model: (key, f"m-{m}"), concurrency))  # type: ignore[misc]
+            pick = functools.partial(_route_for, key, f"m-{model}")
+            by_model[model] = await replay(base_url, items, pick, concurrency, transport=transport)
         rows = leaderboard_rows(by_model, catalog)
         if judge:
             for model, outcomes in by_model.items():
-                verdicts = asyncio.run(_judge(base_url, key, judge, [o for o in outcomes if o.status == 200]))
+                verdicts = await _judge(base_url, key, judge, [o for o in outcomes if o.status == 200], transport)
                 for row in rows:
                     if row["model"] == model:
                         ids = [o.item.id for o in outcomes if o.item.task == row["task"] and o.item.id in verdicts]

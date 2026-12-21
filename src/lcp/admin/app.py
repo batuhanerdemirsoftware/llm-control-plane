@@ -189,10 +189,14 @@ def create_app(
 
     async def activate_new(conn: Any, tenant: str, text: str, note: str, actor: str, summary: dict[str, int]) -> int:
         async with conn.transaction():
+            # lock the newest version row so two admins saving at once get consecutive versions (the primary key
+            # catches the rest)
             cur = await conn.execute(
-                "select coalesce(max(version), 0) + 1 as v from lcp.policies where tenant_id = %s for update", (tenant,)
+                "select version from lcp.policies where tenant_id = %s order by version desc limit 1 for update",
+                (tenant,),
             )
-            version = int((await cur.fetchone())["v"])
+            latest = await cur.fetchone()
+            version = int(latest["version"]) + 1 if latest else 1
             await conn.execute(
                 "update lcp.policies set is_active = false where tenant_id = %s and is_active", (tenant,)
             )

@@ -149,6 +149,6 @@ def forecast(
             exhausted = now
         else:
             days = (hard - used) / rate
-            at = now + timedelta(days=float(days))
-            exhausted = at if at < end else None
+            # compare in days first: a tiny rate gives a date past datetime's range
+            exhausted = now + timedelta(days=float(days)) if days < remaining_days else None
     return Forecast(used, rate, projected, exhausted)

@@ -19,11 +19,13 @@ import os
 import secrets
 import time
 from collections import Counter, defaultdict
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import httpx
 import psycopg
 import yaml
 
@@ -257,7 +259,12 @@ def changes(
     return items
 
 
-def run_audit(
+def run_audit(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    """Run the audit (blocking); see `audit_async`."""
+    return asyncio.run(audit_async(*args, **kwargs))
+
+
+async def audit_async(
     base_url: str,
     admin_url: str,
     pepper: str,
@@ -269,6 +276,8 @@ def run_audit(
     concurrency: int = 16,
     monthly_requests: int = 250_000,
     seed: int = 20270104,
+    transport: httpx.AsyncBaseTransport | None = None,
+    settle: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Run both phases and write `out/<run>/report.json` (the HTML and PDF are rendered from it)."""
     items = workload(seed=seed)[:limit]
@@ -280,14 +289,17 @@ def run_audit(
     after_key = provision(admin_url, after_tenant, f"audit: {policy_path.name}", policy_text, pepper, "lcp audit")
     started = time.time()
     try:
-        before = asyncio.run(replay(base_url, items, lambda _: (before_key, "baseline"), concurrency))
+        before = await replay(base_url, items, lambda _: (before_key, "baseline"), concurrency, transport=transport)
         before_s = time.time() - started
-        after = asyncio.run(replay(base_url, items, lambda i: (after_key, DEFAULT_ROUTES[i.app]), concurrency))
+        after = await replay(
+            base_url, items, lambda i: (after_key, DEFAULT_ROUTES[i.app]), concurrency, transport=transport
+        )
         after_s = time.time() - started - before_s
     finally:
         retire(admin_url, before_tenant, "lcp audit")
         retire(admin_url, after_tenant, "lcp audit")
-    time.sleep(2.0)  # the gateway writes its request log in the background
+    # the gateway writes its request log in the background
+    await (settle() if settle is not None else asyncio.sleep(2.0))
     before_summary, after_summary = phase_summary(before), phase_summary(after)
     attrib = attribution(admin_url, after_tenant)
     # shadow traffic is part of the policy under test: its cost is added to the "after" total

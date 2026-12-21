@@ -136,6 +136,7 @@ async def replay(
     concurrency: int = 16,
     timeout_s: float = 120.0,
     progress: Callable[[int, int], None] | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> list[Outcome]:
     """Send every item (key and model from `route_for`), at most `concurrency` at a time, keeping their order."""
     results: list[Outcome | None] = [None] * len(items)
@@ -144,7 +145,7 @@ async def replay(
         queue.put_nowait(index)
     done = 0
     limits = httpx.Limits(max_connections=concurrency, max_keepalive_connections=concurrency)
-    async with httpx.AsyncClient(base_url=base_url, timeout=timeout_s, limits=limits) as client:
+    async with httpx.AsyncClient(base_url=base_url, timeout=timeout_s, limits=limits, transport=transport) as client:
 
         async def worker() -> None:
             nonlocal done
