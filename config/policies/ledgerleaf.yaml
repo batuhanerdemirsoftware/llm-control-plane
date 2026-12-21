@@ -62,7 +62,9 @@ routes:
     cache: {exact: true, ttl_s: 604800}
     optimize: {max_output_tokens: 20}
 
-  # Internal handbook assistant: answers must cite a source; links only to Ledgerleaf's own domain.
+  # Internal handbook assistant: answers must cite a source; links only to Ledgerleaf's own domain. Only the
+  # exact cache: the retrieved sources change between requests, and a semantic match on the question alone
+  # would return an answer that cites another request's sources.
   handbook-rag:
     strategy: cascade
     models: [vega-lite, vega-large]
@@ -71,5 +73,5 @@ routes:
     cascade:
       min_confidence: 0.8
       escalate_on: [empty, hedge, low_confidence, missing_citation]
-    cache: {exact: true, semantic: true, ttl_s: 86400, threshold: 0.95}
+    cache: {exact: true, ttl_s: 86400}
     optimize: {max_output_tokens: 250}

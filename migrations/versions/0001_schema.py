@@ -19,6 +19,7 @@ SCHEMA = f"""
 create table lcp.tenants (
     id text primary key check (id ~ '^[a-z][a-z0-9-]{{1,40}}$'),
     name text not null,
+    rpm integer check (rpm is null or rpm > 0),
     created_at timestamptz not null default now()
 );
 

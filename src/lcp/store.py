@@ -53,6 +53,7 @@ class KeyRecord:
     routes: tuple[str, ...] | None
     rpm: int | None
     revoked: bool
+    tenant_rpm: int | None = None
 
 
 @dataclass(frozen=True)
@@ -91,8 +92,8 @@ class Store:
         async with self.pool.connection() as conn:
             row = await (
                 await conn.execute(
-                    "select id, tenant_id, team_id, name, secret_hash, routes, rpm, revoked_at "
-                    "from lcp.api_keys where id = %s",
+                    "select k.id, k.tenant_id, k.team_id, k.name, k.secret_hash, k.routes, k.rpm, k.revoked_at, "
+                    "t.rpm as tenant_rpm from lcp.api_keys k join lcp.tenants t on t.id = k.tenant_id where k.id = %s",
                     (key_id,),
                 )
             ).fetchone()
@@ -101,6 +102,7 @@ class Store:
         return KeyRecord(
             row["id"], row["tenant_id"], row["team_id"], row["name"], row["secret_hash"],
             tuple(row["routes"]) if row["routes"] is not None else None, row["rpm"], row["revoked_at"] is not None,
+            row["tenant_rpm"],
         )  # fmt: skip
 
     async def active_policy(self, tenant_id: str) -> tuple[int, str] | None:

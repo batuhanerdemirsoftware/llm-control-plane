@@ -257,6 +257,8 @@ class Pipeline:
             headers["x-lcp-cost-usd"] = f"{rec['cost_usd']:.8f}"
         if rec["flagged"]:
             headers["x-lcp-flagged"] = "true"
+        if ctx.findings:
+            headers["x-lcp-guardrails"] = ",".join(dict.fromkeys(f"{f.rule}:{f.action.value}" for f in ctx.findings))
         return headers
 
     # ------------------------------------------------------------------------------- chat
@@ -281,6 +283,15 @@ class Pipeline:
                 return replay
         try:
             response = await self._chat(ctx, route_name, route, request)
+        except api.APIError as exc:
+            if idempotency_key and not request.stream:
+                await state.store.idem_abort(ctx.tenant, idempotency_key)
+            exc.headers.setdefault("x-lcp-request-id", str(ctx.id))
+            if ctx.findings:
+                exc.headers["x-lcp-guardrails"] = ",".join(
+                    dict.fromkeys(f"{f.rule}:{f.action.value}" for f in ctx.findings)
+                )
+            raise
         except BaseException:
             if idempotency_key and not request.stream:
                 await state.store.idem_abort(ctx.tenant, idempotency_key)

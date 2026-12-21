@@ -32,7 +32,7 @@ from lcp.keys import load_or_create_secret, parse_key, resolve_pepper, verify_se
 from lcp.logging import configure_logging
 from lcp.pipeline import Ctx, Pipeline
 from lcp.settings import Settings
-from lcp.signals import load_classifier
+from lcp.signals import default_classifier
 from lcp.state import GatewayState
 from lcp.store import KeyRecord, Store, Writer, make_pool
 from lcp.telemetry import current_trace_id, init_tracing, tracer
@@ -82,7 +82,7 @@ def create_app(
             writer=writer,
             client=client,
             pepper=resolve_pepper(settings.key_pepper, settings.keys_dir),
-            classifier=load_classifier(settings.classifier_path),
+            classifier=default_classifier(),
         )
         app.state.lcp = state
         app.state.pipeline = Pipeline(state)
@@ -119,7 +119,7 @@ def create_app(
     def rate_limit(state: GatewayState, key: KeyRecord) -> None:
         wait = state.limiter.check(f"key:{key.id}", key.rpm or state.settings.default_rpm)
         if not wait:
-            wait = state.limiter.check(f"tenant:{key.tenant_id}", state.settings.tenant_rpm)
+            wait = state.limiter.check(f"tenant:{key.tenant_id}", key.tenant_rpm or state.settings.tenant_rpm)
         if wait:
             state.metrics.requests.labels(key.tenant_id, "-", "-", "rate_limited", "off").inc()
             raise api.APIError(429, "rate limit reached for this API key or tenant", "rate_limit_exceeded",

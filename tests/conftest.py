@@ -168,7 +168,7 @@ async def harness(
     settings = Settings(
         database_url=gateway_url, key_pepper=PEPPER, keys_dir=tmp_path, log_flush_interval_s=3600,
         retry_base_delay_s=0.0, catalog_path=ROOT / "config/catalog.yaml", pricing_path=ROOT / "config/pricing.yaml",
-        classifier_path=ROOT / "data/task-classifier.jsonl", log_format="console", log_level="WARNING",
+        log_format="console", log_level="WARNING",
     )  # fmt: skip
     app = create_app(settings, catalog, sim_client)
     async with app.router.lifespan_context(app):

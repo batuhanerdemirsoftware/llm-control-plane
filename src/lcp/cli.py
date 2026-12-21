@@ -47,6 +47,62 @@ def _verify(args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
+def _bench(args: argparse.Namespace) -> int:
+    from lcp.bench import run_bench
+
+    settings = Settings()
+    catalog = load_catalog(settings.catalog_path, settings.pricing_path)
+    run = run_bench(
+        args.gateway, settings.database_url, resolve_pepper(settings.key_pepper, settings.keys_dir), catalog,
+        args.data, args.out, args.models or None, args.limit, args.concurrency, args.judge,
+    )  # fmt: skip
+    print((args.out / f"{run['run_id']}.md").read_text())
+    return 0
+
+
+def _audit(args: argparse.Namespace) -> int:
+    from lcp.audit import run_audit
+
+    settings = Settings()
+    catalog = load_catalog(settings.catalog_path, settings.pricing_path)
+    report = run_audit(
+        args.gateway, settings.database_url, resolve_pepper(settings.key_pepper, settings.keys_dir), catalog,
+        args.policy, args.baseline, args.out, args.limit, args.concurrency, args.monthly_requests,
+    )  # fmt: skip
+    target = args.out / report["run_id"]
+    from lcp.report import render_files
+
+    render_files(report, target, pdf=not args.no_pdf)
+    b, a = report["before"], report["after"]
+    print(f"{report['run_id']}: {report['workload']['n']} requests")
+    print(f"  cost per 1k   {b['cost_per_1k_usd']} -> {a['cost_per_1k_usd']} USD")
+    print(
+        f"  latency p50   {b['latency']['p50']} -> {a['latency']['p50']} ms, "
+        f"p95 {b['latency']['p95']} -> {a['latency']['p95']} ms"
+    )
+    print(f"  cache hits    {a['cache_hit_rate']:.1%}")
+    print(f"  report        {target}")
+    return 0
+
+
+def _report(args: argparse.Namespace) -> int:
+    import json
+
+    from lcp.report import render_files
+
+    for path in render_files(json.loads((args.run / "report.json").read_text()), args.run, pdf=not args.no_pdf):
+        print(path)
+    return 0
+
+
+def _synth(args: argparse.Namespace) -> int:
+    from lcp.synth import generate_all
+
+    for name, count in generate_all(args.out, full_workload=args.full).items():
+        print(f"{name}: {count}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point."""
     parser = argparse.ArgumentParser(prog="lcp", description="LLM control plane")
@@ -60,6 +116,34 @@ def main(argv: list[str] | None = None) -> int:
     sd.set_defaults(func=_seed)
     vf = sub.add_parser("verify-log", help="recompute the audit log's hash chain")
     vf.set_defaults(func=_verify)
+    gateway_url = os.environ.get("GATEWAY_URL", "http://gateway:8000")
+    bn = sub.add_parser("bench", help="score every chat model on the benchmark sets; publish the leaderboard")
+    bn.add_argument("--gateway", default=gateway_url)
+    bn.add_argument("--data", type=Path, default=Path("data/bench"))
+    bn.add_argument("--out", type=Path, default=Path("/reports"))
+    bn.add_argument("--models", nargs="*")
+    bn.add_argument("--limit", type=int, help="items per task (default: all)")
+    bn.add_argument("--concurrency", type=int, default=32)
+    bn.add_argument("--judge", help="also ask this model to judge answers (secondary signal)")
+    bn.set_defaults(func=_bench)
+    au = sub.add_parser("audit", help="replay the workload before/after and write the cost & safety report")
+    au.add_argument("--gateway", default=gateway_url)
+    au.add_argument("--policy", type=Path, default=Path("config/policies/ledgerleaf.yaml"))
+    au.add_argument("--baseline", type=Path, default=Path("config/policies/audit-baseline.yaml"))
+    au.add_argument("--out", type=Path, default=Path("/reports"))
+    au.add_argument("--limit", type=int, help="replay only the first N requests")
+    au.add_argument("--concurrency", type=int, default=16)
+    au.add_argument("--monthly-requests", type=int, default=250_000, help="assumed volume for budget recommendations")
+    au.add_argument("--no-pdf", action="store_true")
+    au.set_defaults(func=_audit)
+    rp = sub.add_parser("report", help="render an audit run's report.json as HTML and PDF again")
+    rp.add_argument("run", type=Path, help="the run directory, e.g. /reports/audit-...")
+    rp.add_argument("--no-pdf", action="store_true")
+    rp.set_defaults(func=_report)
+    sy = sub.add_parser("synth", help="regenerate the synthetic benchmark sets and workload sample")
+    sy.add_argument("--out", type=Path, default=Path("data"))
+    sy.add_argument("--full", action="store_true", help="also write the full 1,000-request workload")
+    sy.set_defaults(func=_synth)
     args = parser.parse_args(argv)
     configure_logging(os.environ.get("LOG_LEVEL", "INFO"), os.environ.get("LOG_FORMAT", "json"))
     code: int = args.func(args)

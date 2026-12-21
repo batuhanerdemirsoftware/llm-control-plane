@@ -16,7 +16,6 @@ class Settings(BaseSettings):
     database_url: str = Field("", description="libpq URL of the role this process runs as")
     catalog_path: Path = Path("config/catalog.yaml")
     pricing_path: Path = Path("config/pricing.yaml")
-    classifier_path: Path = Path("data/task-classifier.jsonl")
     keys_dir: Path = Path("/keys")
 
     # API keys are stored as HMAC-SHA256(pepper, secret). Empty: generated into keys_dir on first start.

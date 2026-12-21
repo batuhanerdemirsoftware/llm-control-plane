@@ -2,18 +2,16 @@
 
 The signals are computed in microseconds from the request itself: prompt length, a requested JSON schema, tools,
 the language, the number of turns and the shape of the prompt. The classifier is a multinomial naive Bayes over
-words, trained at start-up on `data/task-classifier.jsonl` (a few hundred labelled synthetic prompts); a route
+words, trained at start-up on 400 labelled synthetic prompts (`lcp.synth`); a route
 uses it with `task: classifier`.
 """
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from lcp.chat import ChatRequest
 from lcp.policy import TASKS
@@ -94,17 +92,11 @@ class NaiveBayes:
         return best, 1.0 / total
 
 
-def load_classifier(path: Path) -> NaiveBayes | None:
-    """Train the classifier from a JSONL file of {"text", "task"} rows, or None if the file is missing."""
-    if not path.exists():
-        return None
-    examples = []
-    for line in path.read_text().splitlines():
-        if line.strip():
-            row = json.loads(line)
-            if row["task"] in TASKS:
-                examples.append((row["text"], row["task"]))
-    return NaiveBayes.train(examples) if examples else None
+def default_classifier() -> NaiveBayes:
+    """The classifier trained on the generated, labelled prompts (`lcp.synth.classifier_examples`)."""
+    from lcp.synth import classifier_examples
+
+    return NaiveBayes.train([(e["text"], e["task"]) for e in classifier_examples()])
 
 
 @dataclass(frozen=True)

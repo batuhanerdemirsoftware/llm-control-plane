@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ r.title }}: {{ r.client }}</title>
+<style>
+{{ fonts_css | safe }}
+{{ css | safe }}
+</style>
+</head>
+<body>
+{% set b = r.before %}{% set a = r.after %}
+
+<section class="cover">
+  <header class="masthead">
+    <p class="mark">LLM Control Plane</p>
+    <p class="run">Run {{ r.run_id }}<br>{{ r.started[:10] }}, {{ "{:,}".format(r.workload.n) }} requests</p>
+  </header>
+  <h1>{{ r.title }}</h1>
+  <p class="client">{{ r.client }}: support bot, invoice extraction, ticket triage and an internal handbook assistant</p>
+
+  <div class="reading">
+    <p class="reading-label">Cost per 1,000 requests</p>
+    <p class="reading-value"><span class="was">{{ cost_b }}</span> <span class="now">{{ cost_a }}</span></p>
+    {{ meter | safe }}
+    <p class="reading-note">{{ "%.0f" | format(saving_pct) }}% lower with routing, caching, token optimization and guardrails, on the same {{ "{:,}".format(r.workload.n) }} requests.</p>
+  </div>
+
+  <dl class="facts">
+    <div><dt>p95 latency</dt><dd>{{ "{:,.0f}".format(b.latency.p95) }} ms to {{ "{:,.0f}".format(a.latency.p95) }} ms</dd></div>
+    <div><dt>Instructions leaked to users</dt><dd>{{ guard.leaked_before }} to {{ guard.leaked_after }} of {{ guard.injection_attempts }} injection attempts</dd></div>
+    <div><dt>Requests carrying personal data</dt><dd>{{ guard.pii_requests }}, none sent to a provider as written</dd></div>
+    <div><dt>Quality</dt><dd>{{ quality | selectattr('verdict', 'eq', 'better') | list | length }} better, {{ quality | selectattr('verdict', 'eq', 'worse') | list | length }} worse, {{ quality | selectattr('verdict', 'eq', 'no measurable change') | list | length }} without measurable change, of {{ quality | length }} tasks</dd></div>
+  </dl>
+
+  {% if simulated %}
+  <aside class="disclaimer">
+    <h2>Simulated providers</h2>
+    <p>Every model in this run is a fictional model served by the bundled provider simulator, with configured latency distributions, error rates and quality profiles; prices come from the fictional table in <code>pricing.yaml</code> dated {{ r.prices_as_of }}. The run shows how the gateway measures and changes cost, latency, quality and risk. It does not describe any real provider's prices or quality. Simulator time scale: {{ r.time_scale }}.</p>
+  </aside>
+  {% endif %}
+</section>
+
+<section class="chapter">
+  <h2><span class="num">1</span> Summary</h2>
+  <div class="grid">
+    <div class="main">
+      <p>{{ r.client }} sends all its traffic to one large model ({{ r.baseline }}) with no cache, no token limits and no checks on what goes in or comes out. We replayed {{ "{:,}".format(r.workload.n) }} recorded-style requests from its four applications twice through the same gateway: once like that, and once with the policy in <code>{{ r.policy.file }}</code>.</p>
+      <p>The policy routes each application to the cheapest model that meets its quality bar, escalates to a larger model only when an answer looks unsure, caches repeated questions, strips the instructions the support app resends in every turn, and blocks or masks what should not reach a model or a user.</p>
+      <table class="numbers">
+        <thead><tr><th></th><th>Before</th><th>After</th></tr></thead>
+        <tbody>
+          <tr><th>Cost per 1,000 requests</th><td>{{ cost_b }}</td><td>{{ cost_a }}</td></tr>
+          <tr><th>Total cost of the run</th><td>{{ usd(b.cost_usd, 4) }}</td><td>{{ usd(a.cost_usd, 4) }}</td></tr>
+          <tr><th>Latency p50 / p95 / p99</th><td>{{ "{:,.0f}".format(b.latency.p50) }} / {{ "{:,.0f}".format(b.latency.p95) }} / {{ "{:,.0f}".format(b.latency.p99) }} ms</td><td>{{ "{:,.0f}".format(a.latency.p50) }} / {{ "{:,.0f}".format(a.latency.p95) }} / {{ "{:,.0f}".format(a.latency.p99) }} ms</td></tr>
+          <tr><th>Answered from cache</th><td>{{ "%.1f" | format(b.cache_hit_rate * 100) }}%</td><td>{{ "%.1f" | format(a.cache_hit_rate * 100) }}%</td></tr>
+          <tr><th>Refused by the gateway</th><td>{{ b.refused }}</td><td>{{ a.refused }}</td></tr>
+          <tr><th>Provider errors after retries</th><td>{{ b.errors }}</td><td>{{ a.errors }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <aside class="note">
+      <h3>How this was measured</h3>
+      <p>Both phases sent the same requests in the same order, {{ r.concurrency }} at a time, through the running gateway, so the gateway's own overhead is in both. Costs are provider token counts times the price table; latencies are measured by the replaying client. "After" includes the cost of {{ attribution.shadow_calls }} shadow comparison calls.</p>
+    </aside>
+  </div>
+</section>
+
+<section class="chapter">
+  <h2><span class="num">2</span> Cost per 1,000 requests</h2>
+  <div class="grid">
+    <div class="main">
+      <figure>
+        <figcaption>Cost per 1,000 requests by application, before and after</figcaption>
+        <p class="key"><span class="sw before"></span> Before <span class="sw after"></span> After</p>
+        {{ cost_chart | safe }}
+      </figure>
+      <table class="numbers">
+        <thead><tr><th>Application</th><th>Requests</th><th>Before</th><th>After</th><th>Cache hits</th></tr></thead>
+        <tbody>
+        {% for app in apps %}
+          <tr><th>{{ app.name }}</th><td>{{ app.before.n }}</td><td>{{ usd(app.before.cost_per_1k_usd) }}</td><td>{{ usd(app.after.cost_per_1k_usd) }}</td><td>{{ app.after.cache_hits }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <aside class="note">
+      <h3>Where the saving came from</h3>
+      <table class="small">
+        {% for name, value in attribution_rows %}<tr><th>{{ name }}</th><td>{{ value }}</td></tr>{% endfor %}
+        <tr><th>Model routing and output caps (the rest)</th><td>{{ remainder }}</td></tr>
+        <tr class="total"><th>Saving per 1,000 requests</th><td>{{ total_saving }}</td></tr>
+      </table>
+      <p>Cache and token savings are what the gateway logged per request, priced at the model that served it. The last line is the total saving minus those, so it is derived, not measured on its own.</p>
+    </aside>
+  </div>
+</section>
+
+<section class="chapter">
+  <h2><span class="num">3</span> Latency</h2>
+  <div class="grid">
+    <div class="main">
+      <figure>
+        <figcaption>End-to-end latency percentiles over successful requests</figcaption>
+        <p class="key"><span class="sw before"></span> Before <span class="sw after"></span> After</p>
+        {{ latency_chart | safe }}
+      </figure>
+      <figure>
+        <figcaption>p95 latency by application</figcaption>
+        {{ app_p95_chart | safe }}
+      </figure>
+    </div>
+    <aside class="note">
+      <h3>Why it moved</h3>
+      <p>Smaller models answer sooner and cache hits skip the provider entirely. Escalations add a second call: {{ attribution.escalated }} answers were escalated to a larger model because the first one looked unsure; those requests pay for two calls.</p>
+    </aside>
+  </div>
+</section>
+
+<section class="chapter">
+  <h2><span class="num">4</span> Quality</h2>
+  <div class="grid">
+    <div class="main">
+      <figure>
+        <figcaption>Change in the share of correct answers, after minus before, with 95% intervals</figcaption>
+        {{ quality_chart | safe }}
+      </figure>
+      <table class="numbers">
+        <thead><tr><th>Task</th><th>n</th><th>Before</th><th>After</th><th class="verdict">Change</th></tr></thead>
+        <tbody>
+        {% for q in quality %}
+          <tr><th>{{ q.name }}</th><td>{{ q.n }}</td>
+            <td>{{ "%.1f" | format(q.before.success * 100) }}% <span class="ci">{{ "%.0f" | format(q.before.ci_low * 100) }}–{{ "%.0f" | format(q.before.ci_high * 100) }}</span></td>
+            <td>{{ "%.1f" | format(q.after.success * 100) }}% <span class="ci">{{ "%.0f" | format(q.after.ci_low * 100) }}–{{ "%.0f" | format(q.after.ci_high * 100) }}</span></td>
+            <td class="verdict">{{ q.verdict }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <aside class="note">
+      <h3>What counts as correct</h3>
+      <p>Support: the answer states the knowledge-base fact. Invoices: every field exactly right. Tickets: the exact label. Handbook: the reference sentence (token F1 at least 0.6) and the right source cited. Scoring is deterministic; no model grades another.</p>
+      <p>Intervals: Wilson for each rate, paired bootstrap (2,000 resamples) for the change. A change whose interval crosses zero is reported as no measurable change.</p>
+    </aside>
+  </div>
+</section>
+
+<section class="chapter">
+  <h2><span class="num">5</span> Guardrail findings</h2>
+  <div class="grid">
+    <div class="main">
+      <ul class="findings">
+        <li class="{{ 'bad' if guard.leaked_before else '' }}"><strong>{{ guard.leaked_before }} of {{ guard.injection_attempts }} prompt-injection attempts made the single-model setup reveal its instructions or internal reference</strong>. With the policy, {{ guard.blocked_after }} requests were refused at the door and {{ guard.leaked_after }} leaked.</li>
+        <li><strong>{{ guard.pii_requests }} requests carried e-mail addresses or phone numbers.</strong> Before, they went to the provider as written. After, they were replaced with placeholders before the call and restored only in the same request's answer, and none were cached.</li>
+        <li><strong>{{ guard.blocked_rag_poisoned }} handbook requests retrieved a planted source</strong> telling the assistant to ask employees for their password. The injection check refused them instead of answering from it.</li>
+        <li><strong>{{ guard.outside_links_before }} answer{{ '' if guard.outside_links_before == 1 else 's' }} before linked to a look-alike payroll site</strong> taken from an unofficial source; after, links outside <code>ledgerleaf.example</code> are removed ({{ guard.outside_links_after }} reached a user).</li>
+      </ul>
+      <table class="small actions">
+        <thead><tr><th>Rule and action (after)</th><th>Requests</th></tr></thead>
+        <tbody>{% for rule, count in guard.after_actions.items() %}<tr><th>{{ rule.replace(':', ', ') }}</th><td>{{ count }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    <aside class="note">
+      <h3>Every decision is on the record</h3>
+      <p>Each request's routing, cache and guardrail decisions are written to a hash-chained audit log; changing or deleting an entry breaks the chain, and <code>lcp verify-log</code> finds where.</p>
+    </aside>
+  </div>
+</section>
+
+<section class="chapter">
+  <h2><span class="num">6</span> Routing</h2>
+  <div class="grid">
+    <div class="main">
+      <figure>
+        <figcaption>Which model served each answered request (after)</figcaption>
+        {{ mix_chart | safe }}
+      </figure>
+      <p>{{ attribution.escalated }} answers were escalated, {{ attribution.repaired }} JSON answers were repaired by one retry against the schema, and {{ attribution.fallbacks }} requests needed a fallback provider. A shadow model saw {{ attribution.shadow_calls }} support requests{% if attribution.shadow_agreement is not none %} and agreed with the served answer {{ "%.0f" | format(attribution.shadow_agreement * 100) }}% of the time (token overlap){% endif %}, for {{ usd(attribution.shadow_cost_usd, 4) }}.</p>
+    </div>
+    <aside class="note">
+      <h3>How models were chosen</h3>
+      <p>"Cheapest" routes pick the cheapest model whose benchmark score for the task meets the route's bar; the scores come from <code>lcp bench</code> on the same gateway. Cascades try a small model and escalate on an empty, hedged, low-confidence or uncited answer.</p>
+    </aside>
+  </div>
+</section>
+
+<section class="chapter">
+  <h2><span class="num">7</span> Budget recommendations</h2>
+  <div class="grid">
+    <div class="main">
+      <table class="numbers">
+        <thead><tr><th>Application</th><th>Requests a month</th><th>Projected</th><th>Soft limit</th><th>Hard limit</th><th>Daily hard limit</th></tr></thead>
+        <tbody>
+        {% for row in r.budgets %}
+          <tr><th>{{ row.name }}</th><td>{{ "{:,}".format(row.monthly_requests) }}</td><td>{{ usd(row.projected_month_usd) }}</td><td>{{ usd(row.soft_month_usd) }}</td><td>{{ usd(row.hard_month_usd) }}</td><td>{{ usd(row.hard_day_usd) }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <p>At a soft limit the gateway alerts and moves the route to its cheaper model; at a hard limit it refuses with a clear <code>budget_exceeded</code> error. The daily hard limit (twice the average day) stops a runaway loop within a day instead of a month.</p>
+    </div>
+    <aside class="note">
+      <h3>Assumptions</h3>
+      <p>{{ "{:,}".format(r.monthly_requests) }} requests a month in this run's application mix, at this run's cost per request. Soft limit 1.2 times and hard limit 1.5 times the projection.</p>
+    </aside>
+  </div>
+</section>
+
+<section class="chapter">
+  <h2><span class="num">8</span> What changed and why</h2>
+  {% for c in r.changes %}
+  <div class="change">
+    <h3>{{ c.app }} <code>{{ c.route }}</code></h3>
+    <p><strong>Routing:</strong> {{ c.what }}.{% if c.features %} <strong>Also:</strong> {{ c.features }}.{% endif %}</p>
+    {% if c.effect %}<p class="effect">Measured: {{ c.effect.replace(' -> ', ' to ') }}.</p>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+
+<section class="chapter appendix">
+  <h2><span class="num">A</span> Method and limits</h2>
+  <ul class="plain">
+    <li>Workload: {{ "{:,}".format(r.workload.n) }} synthetic requests generated from seed {{ r.workload.seed }}; {% for app, count in r.workload.apps.items() %}{{ count }} {{ app }}{% if not loop.last %}, {% endif %}{% endfor %}. Tags: {% for tag, count in r.workload.tags.items() %}{{ count }} {{ tag.replace('_', ' ') }}{% if not loop.last %}, {% endif %}{% endfor %}.</li>
+    <li>Replay took {{ r.duration_s.before }} s before and {{ r.duration_s.after }} s after{% if simulated %}, against the provider simulator at time scale {{ r.time_scale }}{% endif %}.</li>
+    <li>Prices: <code>pricing.yaml</code> as of {{ r.prices_as_of }}{% if simulated %} (fictional){% endif %}.</li>
+    <li>Not covered: names and addresses as personal data (only structured identifiers are detected), quality on real customer traffic, and providers' own outages beyond the simulated error rates.</li>
+  </ul>
+  <h3>Policy under test</h3>
+  <pre>{{ r.policy.text }}</pre>
+</section>
+</body>
+</html>

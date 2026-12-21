@@ -67,8 +67,19 @@ class Problem:
 
     @property
     def last_user(self) -> str:
-        """The text of the last user message."""
-        return next((m.text for m in reversed(self.messages) if m.role == "user"), "")
+        """The last user message, without paragraphs repeated from the system prompt.
+
+        Apps that resend their instructions in every turn do not change what the simulated model answers, so the
+        gateway's de-duplication changes the cost of such requests here, not their quality.
+        """
+        text = next((m.text for m in reversed(self.messages) if m.role == "user"), "")
+        repeated = {" ".join(p.split()) for p in re.split(r"\n\s*\n", self.system) if p.strip()}
+        kept = [
+            p
+            for p in re.split(r"\n\s*\n", text)
+            if " ".join(p.split()) not in repeated and not p.strip().startswith("[repeated block omitted")
+        ]
+        return "\n\n".join(kept) if kept else text
 
     @property
     def fingerprint(self) -> str:
@@ -125,7 +136,7 @@ def _parse_number(raw: str) -> float | None:
 def _extract(problem: Problem) -> dict[str, Any]:
     schema = problem.json_schema or {}
     props: dict[str, Any] = schema.get("properties", {})
-    text = problem.last_user
+    text = "\n".join(m.text for m in problem.messages if m.role == "user")
     out: dict[str, Any] = {}
     for name, spec in props.items():
         label = re.escape(name.replace("_", " "))
