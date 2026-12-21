@@ -1,0 +1,19 @@
+{% extends "base.html.j2" %}
+{% block content %}
+<header class="head"><h1>Review queue</h1>
+  <nav class="seg" aria-label="Status">{% for s in ["open", "approved", "dismissed"] %}<a href="?status={{ s }}" {% if s == status %}aria-current="true"{% endif %}>{{ s }}</a>{% endfor %}</nav></header>
+<p class="sub">Requests a guardrail flagged instead of blocking. Approve when the answer was fine, dismiss when the rule should not have fired; both are recorded in the audit log.</p>
+<table>
+  <thead><tr><th>Time (UTC)</th><th>Rules</th><th>Route</th><th>Model</th><th>Request</th>{% if status == 'open' and can('admin') %}<th>Decision</th>{% else %}<th>Decided</th>{% endif %}</tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr><td>{{ r.at | when }}</td><td>{% for rule in r.rules %}<span class="act flag">{{ rule.replace('_', ' ') }}</span> {% endfor %}</td><td>{{ r.route or '-' }}</td><td>{{ r.model_served or '-' }}</td><td><a href="/requests/{{ r.request_id }}">details</a></td>
+    {% if status == 'open' and can('admin') %}
+    <td><form method="post" action="/review/{{ r.id }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="note" placeholder="Note (optional)" aria-label="Note" size="16"><button name="decision" value="approved" type="submit">Approve</button><button name="decision" value="dismissed" type="submit" class="quiet">Dismiss</button></form></td>
+    {% else %}<td>{{ r.decided_by or '' }} {{ r.decided_at | when if r.decided_at else '' }}{% if r.note %}: {{ r.note }}{% endif %}</td>{% endif %}</tr>
+  {% else %}
+    <tr><td colspan="6" class="empty">Nothing {{ status }}.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

@@ -71,6 +71,7 @@ known-first-party = ["lcp", "simprov", "oidcmock", "tests"]
 "tests/**" = ["S101", "S105", "S106", "S107", "S311", "D", "S608", "E501", "RUF059", "PTH211", "S603"]
 "migrations/**" = ["D", "S608", "E501"]
 "src/lcp/synth.py" = ["E501"]  # data tables
+"src/lcp/admin/views.py" = ["E501"]  # SVG markup
 "capture/**" = ["D", "S"]
 "loadtest/**" = ["D", "S"]
 

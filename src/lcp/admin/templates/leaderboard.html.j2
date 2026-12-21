@@ -1,0 +1,24 @@
+{% extends "base.html.j2" %}
+{% block content %}
+<header class="head"><h1>Model leaderboard</h1>{% if board.run_id %}<p class="sub">Run {{ board.run_id }}, {{ board.at | when }} UTC</p>{% endif %}</header>
+{% if not board.run_id %}
+<p class="empty">No benchmark has run yet. Run <code>lcp bench</code>; cheapest and fastest routes use its scores.</p>
+{% else %}
+{% if board.rows and board.rows[0].simulated %}<p class="note">These scores come from the bundled simulated providers (fictional models). They show the measurement, not any real model's quality.</p>{% endif %}
+{% for task, rows in board.rows | groupby('task') %}
+<section class="panel">
+  <h2>{{ task }}</h2>
+  <table>
+    <thead><tr><th>Model</th><th class="n">Correct</th><th>95% interval</th><th class="n">n</th><th class="n">Cost / 1k requests</th><th class="n">p50</th><th class="n">p95</th></tr></thead>
+    <tbody>
+    {% for r in rows | sort(attribute='score', reverse=True) %}
+      <tr><th>{{ r.model }}</th><td class="n">{{ r.score | pct(0) }}</td>
+      <td><span class="ci-bar" aria-label="{{ r.ci_low | pct(0) }} to {{ r.ci_high | pct(0) }}">{{ share_bar(r.score | float, 1.0) }}</span> {{ r.ci_low | pct(0) }}–{{ r.ci_high | pct(0) }}</td>
+      <td class="n">{{ r.n }}</td><td class="n">{{ r.cost_per_1k_usd | usd }}</td><td class="n">{{ r.p50_ms | ms }}</td><td class="n">{{ r.p95_ms | ms }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endfor %}
+{% endif %}
+{% endblock %}

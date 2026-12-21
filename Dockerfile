@@ -16,7 +16,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH=/opt/venv/bin:$PATH
 WORKDIR /app
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin app \
- && mkdir /keys /reports && chown app /keys /reports
+ && mkdir /keys /reports /idp && chown app /keys /reports /idp
 
 # --- dependencies first (cached layer), then the project itself ---
 FROM base AS build

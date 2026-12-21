@@ -1,0 +1,73 @@
+{% extends "base.html.j2" %}
+{% block content %}
+{% set t = d.totals %}
+<header class="head">
+  <h1>Overview</h1>
+  <nav class="seg" aria-label="Time window">
+    {% for w in windows %}<a href="?window={{ w }}" {% if w == d.window %}aria-current="true"{% endif %}>{{ w }}</a>{% endfor %}
+  </nav>
+</header>
+
+<section class="readings" aria-label="Totals for the last {{ d.window }}">
+  <div class="reading lead"><span>Spend</span><strong>{{ t.cost | usd }}</strong><em>{{ t.requests | num }} requests</em></div>
+  <div class="reading"><span>Tokens in / out</span><strong>{{ t.prompt_tokens | num }}</strong><em>{{ t.completion_tokens | num }} out</em></div>
+  <div class="reading"><span>Latency p50 / p95 / p99</span><strong>{{ t.p50 | ms }}</strong><em>{{ t.p95 | ms }} / {{ t.p99 | ms }}</em></div>
+  <div class="reading"><span>Answered from cache</span><strong>{{ t.cache_rate | pct }}</strong><em>{{ t.cache_saved | usd }} not spent</em></div>
+  <div class="reading"><span>Errors</span><strong>{{ t.error_rate | pct(2) }}</strong><em>{{ t.blocked | num }} blocked, {{ t.budget_refused | num }} over budget</em></div>
+</section>
+
+<section class="panel">
+  <h2>Spend per {{ d.bucket }}</h2>
+  {% if d.series %}<div class="chart">{{ series_chart(d.series, d.bucket) }}</div>{% else %}<p class="empty">No traffic in this window. Send a request with one of the tenant's keys and it appears here within a second.</p>{% endif %}
+</section>
+
+<div class="two">
+<section class="panel">
+  <h2>By route</h2>
+  {% set top = d.by_route | map(attribute='cost') | max if d.by_route else 0 %}
+  <table>
+    <thead><tr><th>Route</th><th class="n">Requests</th><th class="n">Spend</th><th></th><th class="n">p95</th><th class="n">Cache</th><th class="n">Errors</th></tr></thead>
+    <tbody>
+    {% for r in d.by_route %}
+      <tr><th><a href="/requests?route={{ r.key }}">{{ r.key }}</a></th><td class="n">{{ r.requests | num }}</td><td class="n">{{ r.cost | usd }}</td><td>{{ share_bar(r.cost | float, top | float) }}</td><td class="n">{{ r.p95 | ms }}</td><td class="n">{{ r.cache_rate | pct(0) }}</td><td class="n">{{ r.error_rate | pct(1) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+<section class="panel">
+  <h2>By model (routing mix)</h2>
+  {% set total = d.by_model | sum(attribute='requests') %}
+  <table>
+    <thead><tr><th>Model</th><th class="n">Requests</th><th class="n">Share</th><th></th><th class="n">Spend</th><th class="n">p95</th></tr></thead>
+    <tbody>
+    {% for r in d.by_model %}
+      <tr><th><a href="/requests?model={{ r.key }}">{{ r.key }}</a></th><td class="n">{{ r.requests | num }}</td><td class="n">{{ (r.requests / total) | pct(0) }}</td><td>{{ share_bar(r.requests, total) }}</td><td class="n">{{ r.cost | usd }}</td><td class="n">{{ r.p95 | ms }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+</div>
+
+<div class="two">
+<section class="panel">
+  <h2>Guardrail hits</h2>
+  {% if d.guardrails %}
+  <table>
+    <thead><tr><th>Rule</th><th>Action</th><th class="n">Requests</th></tr></thead>
+    <tbody>{% for g in d.guardrails %}<tr><th><a href="/requests?rule={{ g.rule }}">{{ g.rule.replace('_', ' ') }}</a></th><td><span class="act {{ g.action }}">{{ g.action }}</span></td><td class="n">{{ g.hits | num }}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p class="empty">No guardrail fired in this window.</p>{% endif %}
+</section>
+<section class="panel">
+  <h2>Budget burn</h2>
+  {% for b in d.budgets %}
+  <div class="burn">
+    <p><strong>{{ b.scope }} {{ b.scope_name }}</strong>, per {{ b.period }}: {% if b.metric == 'usd' %}{{ b.used | usd }}{% else %}{{ b.used | num }} tokens{% endif %} of {% if b.metric == 'usd' %}{{ (b.hard_limit or b.soft_limit) | usd }}{% else %}{{ (b.hard_limit or b.soft_limit) | num }}{% endif %}</p>
+    {{ b | burn }}
+    <p class="small">Projected for the period: {% if b.metric == 'usd' %}{{ b.projected | usd }}{% else %}{{ b.projected | num }} tokens{% endif %}{% if b.exhausted_at %}; <span class="warn-text">the hard limit is reached around {{ b.exhausted_at | when }} UTC</span>{% endif %}.</p>
+  </div>
+  {% else %}<p class="empty">No budgets for this tenant. Owners add them in the tenant configuration.</p>{% endfor %}
+  {% if d.budgets %}<p class="legend small"><span class="k used"></span> used <span class="k proj"></span> projected <span class="k tick"></span> soft limit, the end of the track is the hard limit</p>{% endif %}
+</section>
+</div>
+{% endblock %}

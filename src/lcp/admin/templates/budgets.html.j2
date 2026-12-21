@@ -1,0 +1,33 @@
+{% extends "base.html.j2" %}
+{% block content %}
+<header class="head"><h1>Budgets and cache</h1></header>
+<p class="sub">At a soft limit the gateway alerts once and moves routes to their cheaper model; at a hard limit it refuses requests with a <code>budget_exceeded</code> error until the period ends.</p>
+{% for b in rows %}
+<section class="panel budget">
+  <div class="budget-head">
+    <h2>{{ b.scope }} {{ b.scope_name }}, per {{ b.period }} ({{ 'USD' if b.metric == 'usd' else 'tokens' }})</h2>
+    <p class="small">{{ b.period_start | when }} to {{ b.period_end | when }} UTC</p>
+  </div>
+  {{ b | burn(560) }}
+  <p>Used {% if b.metric == 'usd' %}{{ b.used | usd }}{% else %}{{ b.used | num }}{% endif %}, about {% if b.metric == 'usd' %}{{ b.daily_rate | usd }}{% else %}{{ b.daily_rate | num }}{% endif %} a day; projected {% if b.metric == 'usd' %}{{ b.projected | usd }}{% else %}{{ b.projected | num }}{% endif %} by the end of the period.{% if b.exhausted_at %} <span class="warn-text">At this rate the hard limit is reached around {{ b.exhausted_at | when }} UTC.</span>{% endif %}</p>
+  {% if can('owner') %}
+  <form method="post" action="/budgets/{{ b.id }}" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Soft limit <input name="soft" value="{{ b.soft_limit if b.soft_limit is not none else '' }}" size="10" inputmode="decimal"></label>
+    <label>Hard limit <input name="hard" value="{{ b.hard_limit if b.hard_limit is not none else '' }}" size="10" inputmode="decimal"></label>
+    <button type="submit">Save limits</button>
+  </form>
+  {% else %}<p class="small">Soft limit {{ b.soft_limit or '-' }}, hard limit {{ b.hard_limit or '-' }}. Owners change limits.</p>{% endif %}
+</section>
+{% else %}
+<p class="empty">No budgets for this tenant.</p>
+{% endfor %}
+<p class="legend small"><span class="k used"></span> used <span class="k proj"></span> projected <span class="k tick"></span> soft limit, the end of the track is the hard limit</p>
+{% if can('owner') %}
+<section class="panel narrow">
+  <h2>Cached answers</h2>
+  <p>Remove every cached answer of this tenant, for example after the knowledge behind them changed. New requests fill the cache again.</p>
+  <form method="post" action="/cache/purge"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="danger">Purge the cache</button></form>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,29 @@
+{% extends "base.html.j2" %}
+{% block content %}
+<header class="head"><h1>Requests</h1></header>
+<form method="get" class="filters" aria-label="Filter requests">
+  {% for name, label in [("route", "Route"), ("model", "Model"), ("status", "Status"), ("cache", "Cache"), ("rule", "Guardrail rule")] %}
+  <label>{{ label }}<input name="{{ name }}" value="{{ filters[name] }}" size="12"></label>
+  {% endfor %}
+  <button type="submit">Filter</button>
+  {% if filters.values() | select | list %}<a href="/requests">Clear</a>{% endif %}
+</form>
+<table class="dense">
+  <thead><tr><th>Time (UTC)</th><th>Route</th><th>Model</th><th>Status</th><th class="n">Latency</th><th class="n">Tokens</th><th class="n">Cost</th><th>Cache</th><th>Guardrails</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td><a href="/requests/{{ r.id }}">{{ r.at | when }}<span class="small">:{{ (r.at | clock)[-2:] }}</span></a></td>
+      <td>{{ r.route or '-' }}</td><td>{{ r.model_served or '-' }}</td>
+      <td><span class="status {{ r.status }}">{{ r.status }}</span></td>
+      <td class="n">{{ r.latency_ms | ms }}</td><td class="n">{{ (r.prompt_tokens + r.completion_tokens) | num }}</td>
+      <td class="n">{{ r.cost_usd | usd }}</td><td>{{ r.cache }}</td>
+      <td>{% for g in r.guardrails %}<span class="act {{ g.action }}">{{ g.rule.replace('_', ' ') }}</span> {% endfor %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="9" class="empty">No requests match. Clear the filters or widen them.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="small">The latest 100 requests. Prompts and answers are not stored; each request keeps its routing signals, decisions and guardrail findings.</p>
+{% endblock %}

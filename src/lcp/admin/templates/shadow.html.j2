@@ -1,0 +1,16 @@
+{% extends "base.html.j2" %}
+{% block content %}
+<header class="head"><h1>Shadow comparisons</h1>
+  <nav class="seg" aria-label="Time window">{% for w in windows %}<a href="?window={{ w }}" {% if w == window %}aria-current="true"{% endif %}>{{ w }}</a>{% endfor %}</nav></header>
+<p class="sub">A sample of requests is also sent to a candidate model in the background; users always get the primary answer. Agreement is token overlap between the two answers.</p>
+<table>
+  <thead><tr><th>Route</th><th>Primary</th><th>Candidate</th><th class="n">Requests</th><th class="n">Agreement</th><th class="n">Primary cost</th><th class="n">Candidate cost</th><th class="n">p95 primary / candidate</th><th class="n">Errors</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr><th>{{ r.route }}</th><td>{{ r.primary_model }}</td><td>{{ r.candidate_model }}</td><td class="n">{{ r.n | num }}</td><td class="n">{{ r.agreement | pct(0) }}</td><td class="n">{{ r.primary_cost | usd }}</td><td class="n">{{ r.candidate_cost | usd }}</td><td class="n">{{ r.primary_p95 | ms }} / {{ r.candidate_p95 | ms }}</td><td class="n">{{ r.errors }}</td></tr>
+  {% else %}
+    <tr><td colspan="9" class="empty">No shadow traffic in this window. Add <code>shadow: {model: ..., sample: 0.1}</code> to a route in the policy.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

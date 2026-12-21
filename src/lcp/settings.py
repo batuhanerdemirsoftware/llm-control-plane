@@ -48,6 +48,14 @@ class Settings(BaseSettings):
     log_flush_interval_s: float = 0.5
     log_batch_size: int = 500
 
+    # admin UI (single sign-on through OpenID Connect)
+    admin_public_url: str = "http://127.0.0.1:8761"
+    admin_oidc_issuer: str = "http://127.0.0.1:8762"
+    admin_oidc_internal_url: str = ""  # how the admin service reaches the IdP, if not at the issuer URL
+    admin_oidc_client_secret: str = Field("", repr=False)  # empty: read from idp_dir/oidc-client-secret
+    admin_session_secret: str = Field("", repr=False)  # empty: generated into keys_dir
+    idp_dir: Path = Path("/idp")
+
     # observability
     otel_exporter_otlp_endpoint: str = ""
     otel_service_name: str = "lcp-gateway"

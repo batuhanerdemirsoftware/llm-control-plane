@@ -1,0 +1,15 @@
+# People who can sign in to the admin UI through the local OIDC provider (fictional). The admin UI maps groups to
+# roles per tenant: lcp:<tenant>:<role>, with role owner, admin or viewer; "*" means every tenant.
+users:
+  - email: priya.raman@ledgerleaf.example
+    name: Priya Raman
+    groups: ["lcp:*:owner"]
+  - email: jonas.berger@ledgerleaf.example
+    name: Jonas Berger
+    groups: ["lcp:ledgerleaf:admin"]
+  - email: mei.lin@ledgerleaf.example
+    name: Mei Lin
+    groups: ["lcp:ledgerleaf:viewer"]
+  - email: omar.haddad@brightwater.example
+    name: Omar Haddad
+    groups: ["lcp:brightwater:admin"]

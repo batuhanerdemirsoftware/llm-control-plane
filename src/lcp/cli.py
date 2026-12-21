@@ -23,6 +23,13 @@ def _serve_gateway(args: argparse.Namespace) -> int:
     return 0
 
 
+def _serve_admin(args: argparse.Namespace) -> int:
+    from lcp.admin.app import create_app
+
+    uvicorn.run(create_app(Settings()), host=args.host, port=args.port, log_level="warning", proxy_headers=False)
+    return 0
+
+
 def _seed(args: argparse.Namespace) -> int:
     from lcp.seed import seed
 
@@ -95,6 +102,18 @@ def _report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _demo_traffic(args: argparse.Namespace) -> int:
+    import asyncio
+
+    from lcp.demo import run
+
+    statuses = asyncio.run(
+        run(args.gateway, Settings().keys_dir / "demo-keys.json", args.minutes, args.rate, args.seed)
+    )
+    print(", ".join(f"HTTP {code}: {n}" for code, n in sorted(statuses.items())))
+    return 0
+
+
 def _synth(args: argparse.Namespace) -> int:
     from lcp.synth import generate_all
 
@@ -111,6 +130,10 @@ def main(argv: list[str] | None = None) -> int:
     gw.add_argument("--host", default="0.0.0.0")  # noqa: S104 - runs in a container
     gw.add_argument("--port", type=int, default=8000)
     gw.set_defaults(func=_serve_gateway)
+    ad = sub.add_parser("serve-admin", help="the admin UI (control plane)")
+    ad.add_argument("--host", default="0.0.0.0")  # noqa: S104 - runs in a container
+    ad.add_argument("--port", type=int, default=8761)
+    ad.set_defaults(func=_serve_admin)
     sd = sub.add_parser("seed", help="load the demo tenants into an empty database")
     sd.add_argument("--tenants", type=Path, default=Path("config/tenants.yaml"))
     sd.set_defaults(func=_seed)
@@ -140,6 +163,12 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("run", type=Path, help="the run directory, e.g. /reports/audit-...")
     rp.add_argument("--no-pdf", action="store_true")
     rp.set_defaults(func=_report)
+    dt = sub.add_parser("demo-traffic", help="send the synthetic workload through the demo keys (fills the dashboards)")
+    dt.add_argument("--gateway", default=gateway_url)
+    dt.add_argument("--minutes", type=float, default=5)
+    dt.add_argument("--rate", type=float, default=4, help="requests per second")
+    dt.add_argument("--seed", type=int, default=20270105)
+    dt.set_defaults(func=_demo_traffic)
     sy = sub.add_parser("synth", help="regenerate the synthetic benchmark sets and workload sample")
     sy.add_argument("--out", type=Path, default=Path("data"))
     sy.add_argument("--full", action="store_true", help="also write the full 1,000-request workload")

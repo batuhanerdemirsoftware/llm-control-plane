@@ -1,7 +1,7 @@
 # Fresh clone:  cp .env.example .env && docker compose up --build --wait
-#   gateway (OpenAI-compatible)  http://localhost:8760/v1
-#   admin UI                      http://localhost:8761          (sign-in: see README)
-#   mock IdP                      http://localhost:8762
+#   gateway (OpenAI-compatible)  http://127.0.0.1:8760/v1
+#   admin UI                      http://127.0.0.1:8761   (passwords: docker compose exec oidc cat /idp/oidc-users.json)
+#   local OIDC provider           http://127.0.0.1:8762
 # Optional: docker compose --profile obs up -d    Jaeger http://localhost:16686, Prometheus http://localhost:9090
 name: lcp
 
@@ -35,6 +35,46 @@ services:
       timeout: 4s
       retries: 20
       start_period: 5s
+
+  # The control plane UI. Signs people in through the OIDC provider; writes as the lcp_admin role.
+  admin:
+    <<: *app
+    command: ["lcp", "serve-admin", "--port", "8761"]
+    environment:
+      DATABASE_URL: postgresql://lcp_admin:${LCP_ADMIN_PASSWORD:?}@db:5432/lcp
+      ADMIN_PUBLIC_URL: http://127.0.0.1:8761
+      ADMIN_OIDC_ISSUER: http://127.0.0.1:8762
+      ADMIN_OIDC_INTERNAL_URL: http://oidc:8762
+      SIM_BASE_URL: http://simprov:9000
+      OTEL_SERVICE_NAME: lcp-admin
+    ports: ["127.0.0.1:8761:8761"]
+    networks: [data, web]
+    volumes: [keys:/keys, idp:/idp:ro]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      oidc: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8761/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  # Local OpenID Connect provider standing in for Okta, Entra ID or Keycloak (users: config/admin-users.yaml).
+  oidc:
+    <<: *app
+    command: ["oidcmock", "serve", "--port", "8762"]
+    environment:
+      OIDC_ISSUER: http://127.0.0.1:8762
+      OIDC_REDIRECT_URIS: http://127.0.0.1:8761/auth/callback
+      OIDC_KEYS_DIR: /idp
+    ports: ["127.0.0.1:8762:8762"]
+    networks: [web]
+    volumes: [idp:/idp]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8762/healthz', timeout=3)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
 
   # The simulated providers: OpenAI, Anthropic, Gemini and Ollama wire formats, fictional models.
   simprov:
@@ -119,5 +159,6 @@ networks:
   web: {}
 
 volumes:
+  idp: {}
   pgdata: {}
   keys: {}

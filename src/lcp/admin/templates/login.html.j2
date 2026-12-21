@@ -1,0 +1,13 @@
+{% extends "base.html.j2" %}
+{% block bare %}
+<section class="signin">
+  <p class="mark">LLM Control Plane</p>
+  <h1>Sign in to manage routing, keys, budgets and guardrails</h1>
+  {% if error %}<p class="flash warn" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/login">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="primary">Continue with single sign-on</button>
+  </form>
+  <p class="hint">Your role in each tenant (owner, admin or viewer) comes from your identity provider's groups.</p>
+</section>
+{% endblock %}

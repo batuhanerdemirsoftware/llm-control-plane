@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}{% if tenant %}: {{ tenant }}{% endif %} | LLM Control Plane</title>
+<link rel="stylesheet" href="/static/admin.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+{% if user and tenant %}
+<div class="shell">
+  <nav class="rail" aria-label="Sections">
+    <p class="mark">LLM Control Plane</p>
+    <form method="get" action="{{ path }}" class="tenant">
+      <label for="tenant">Tenant</label>
+      <select id="tenant" name="tenant">
+        {% for t in tenants %}<option value="{{ t.id }}" {{ 'selected' if t.id == tenant }}>{{ t.name }}</option>{% endfor %}
+      </select>
+      <button type="submit">Switch</button>
+    </form>
+    {% set links = [("/", "Overview"), ("/requests", "Requests"), ("/review", "Review queue"), ("/policy", "Policy"), ("/keys", "API keys"), ("/budgets", "Budgets and cache"), ("/leaderboard", "Model leaderboard"), ("/shadow", "Shadow comparisons"), ("/audit", "Audit log")] %}
+    <ul>
+      {% for href, label in links %}
+      <li><a href="{{ href }}" {% if path == href or (href != '/' and path.startswith(href)) %}aria-current="page"{% endif %}>{{ label }}</a></li>
+      {% endfor %}
+    </ul>
+    <div class="who">
+      <p><strong>{{ user.name }}</strong><br>{{ user.email }}<br>{{ role }} in {{ tenant }}</p>
+      <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="link">Sign out</button></form>
+    </div>
+  </nav>
+  <main id="main">
+    {% if flash %}<p class="flash {{ flash.kind }}" role="status">{{ flash.message }}</p>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+{% else %}
+<main id="main" class="bare">{% block bare %}{% endblock %}</main>
+{% endif %}
+</body>
+</html>

@@ -1,0 +1,55 @@
+{% extends "base.html.j2" %}
+{% block content %}
+<header class="head"><h1>Policy</h1>{% if active %}<p class="sub">Version {{ active.version }} is active, by {{ active.created_by }} on {{ active.created_at | when }}</p>{% endif %}</header>
+<div class="policy">
+<section class="editor">
+  <form method="post" action="/policy" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="document">Policy document (YAML)</label>
+    <textarea id="document" name="document" rows="34" spellcheck="false" {{ 'readonly' if not can('admin') }}>{{ draft.text }}</textarea>
+    {% if can('admin') %}
+    <label>What changed and why (goes into the audit log)<input name="note" value="{{ draft.note }}" maxlength="200"></label>
+    <div class="row">
+      <button type="submit" name="intent" value="check">Check against last week's traffic</button>
+      <button type="submit" name="intent" value="save" class="primary">Activate as a new version</button>
+    </div>
+    <p class="small">Both buttons validate the document and run the dry-run first. Activating also needs a note.</p>
+    {% else %}<p class="small">Viewers can read the policy; admins change it.</p>{% endif %}
+  </form>
+</section>
+<aside class="results" id="check">
+  {% if draft.problems %}
+  <section class="flash bad" role="alert"><h2>Not saved: fix these first</h2><ul>{% for p in draft.problems %}<li>{{ p }}</li>{% endfor %}</ul></section>
+  {% endif %}
+  {% set dr = draft.dry_run %}
+  {% if dr %}
+  <section class="panel">
+    <h2>Dry-run over the last 7 days</h2>
+    <p>{{ dr.requests | num }} routed requests replayed. {{ dr.changed | num }} would go to a different first model, {{ dr.unchanged | num }} would not{% if dr.no_route %}; <span class="warn-text">{{ dr.no_route | num }} would fail because their route is gone</span>{% endif %}{% if dr.no_model %}; <span class="warn-text">{{ dr.no_model | num }} would have no usable model</span>{% endif %}.</p>
+    <dl class="kv">
+      <dt>Spent</dt><dd>{{ dr.actual_cost | usd }}</dd>
+      <dt>Estimate, current models</dt><dd>{{ dr.estimated_current | usd }}</dd>
+      <dt>Estimate, this policy</dt><dd>{{ dr.estimated_cost | usd }}</dd>
+      <dt>Newly blocked</dt><dd>{{ dr.newly_blocked }}</dd>
+      <dt>No longer blocked</dt><dd>{{ dr.no_longer_blocked }}</dd>
+    </dl>
+    {% if dr.model_changes %}<h3>Model changes</h3><table><tbody>{% for c in dr.model_changes %}<tr><td>{{ c.from }}</td><td>to {{ c.to }}</td><td class="n">{{ c.n | num }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+    {% if dr.guardrail_changes %}<h3>Guardrail action changes</h3><table><tbody>{% for g in dr.guardrail_changes %}<tr><td>{{ g.rule.replace('_', ' ') }}</td><td><span class="act {{ g.from }}">{{ g.from }}</span> to <span class="act {{ g.to }}">{{ g.to }}</span></td><td class="n">{{ g.n | num }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+    {% if dr.cache_changes %}<h3>Cache</h3><p>{% for k, v in dr.cache_changes.items() %}{{ k.replace(' -> ', ' to ') }}: {{ v }} requests. {% endfor %}</p>{% endif %}
+    <p class="small">Estimates use the stored token counts and today's price table. The dry-run cannot know how another model would answer, so escalations and output checks that depend on the new answer are not included.</p>
+  </section>
+  {% elif not draft.problems %}
+  <section class="panel"><h2>Before you activate</h2><p>Check a change against last week's traffic to see which requests would move to another model, what it would cost and which guardrail actions would change.</p></section>
+  {% endif %}
+  <section class="panel">
+    <h2>Versions</h2>
+    <table class="dense"><tbody>
+    {% for v in versions %}
+      <tr><td class="n">v{{ v.version }}</td><td>{{ v.note or '-' }}<br><span class="small">{{ v.created_by }}, {{ v.created_at | when }}</span></td>
+      <td>{% if v.is_active %}<strong>active</strong>{% elif can('admin') %}<form method="post" action="/policy/{{ v.version }}/activate" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="quiet">Roll back to this</button></form>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody></table>
+  </section>
+</aside>
+</div>
+{% endblock %}

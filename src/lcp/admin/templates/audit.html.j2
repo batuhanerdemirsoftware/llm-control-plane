@@ -1,0 +1,19 @@
+{% extends "base.html.j2" %}
+{% block content %}
+<header class="head"><h1>Audit log</h1>
+  <form method="post" action="/audit/verify"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Verify the whole chain</button></form></header>
+{% if verified %}
+<p class="flash {{ 'ok' if verified.ok else 'bad' }}" role="status">{% if verified.ok %}Chain intact: {{ verified.events | num }} events checked at {{ verified.at }}.{% else %}{{ verified.problem }}. Events after that point cannot be trusted.{% endif %}</p>
+{% endif %}
+<p class="sub">Every event carries the hash of the one before it, so changing or deleting an event breaks every later hash. Showing this tenant's latest 200 events.</p>
+<table class="dense">
+  <thead><tr><th class="n">#</th><th>Time (UTC)</th><th>Actor</th><th>Event</th><th>Detail</th><th>Hash</th></tr></thead>
+  <tbody>
+  {% for e in events %}
+    <tr><td class="n">{{ e.seq }}</td><td>{{ e.at | when }}</td><td>{{ e.actor }}</td><td>{{ e.kind.replace('_', ' ') }} <strong>{{ e.action }}</strong></td>
+    <td class="detail">{% if e.request_id %}<a href="/requests/{{ e.request_id }}">request</a> {% endif %}{% for k, v in e.detail.items() if k not in ('guardrails',) and v not in (none, '', []) %}{{ k }}={{ v }} {% endfor %}</td>
+    <td><code>{{ e.hash[:10] }}</code></td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

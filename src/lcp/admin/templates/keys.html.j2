@@ -1,0 +1,34 @@
+{% extends "base.html.j2" %}
+{% block content %}
+<header class="head"><h1>API keys</h1></header>
+{% if created %}
+<section class="reveal" role="status">
+  <h2>Copy the key for {{ created.name }} now</h2>
+  <p>It is shown once. The control plane keeps only a keyed hash, so a lost key cannot be recovered, only revoked and replaced.</p>
+  <p><code class="secret">{{ created.key }}</code></p>
+</section>
+{% endif %}
+<table>
+  <thead><tr><th>Name</th><th>Id</th><th>Team</th><th>Routes</th><th class="n">Limit</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+  <tbody>
+  {% for k in rows %}
+    <tr class="{{ 'revoked' if k.revoked_at }}"><th>{{ k.name }}</th><td><code>{{ k.id }}</code></td><td>{{ k.team_name or '-' }}</td><td>{{ (k.routes or ['all routes']) | join(', ') }}</td><td class="n">{{ k.rpm ~ '/min' if k.rpm else 'default' }}</td><td>{{ k.created_at | when }}<br><span class="small">{{ k.created_by }}</span></td><td>{{ k.last_used_at | ago }}</td>
+    <td>{% if k.revoked_at %}Revoked {{ k.revoked_at | when }}{% elif can('admin') %}<form method="post" action="/keys/{{ k.id }}/revoke" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="danger">Revoke</button></form>{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if can('admin') %}
+<section class="panel narrow">
+  <h2>Create a key</h2>
+  <form method="post" action="/keys" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Name<input name="name" required maxlength="80" placeholder="for example billing-worker-prod"></label>
+    <label>Team<select name="team"><option value="">No team</option>{% for t in teams %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}</select></label>
+    <fieldset><legend>Routes it may use (none ticked: all routes)</legend>
+      {% for r in routes %}<label class="check"><input type="checkbox" name="routes" value="{{ r }}"> {{ r }}</label>{% endfor %}</fieldset>
+    <label>Requests per minute (empty: the default)<input name="rpm" inputmode="numeric" pattern="[0-9]*" size="8"></label>
+    <button type="submit" class="primary">Create key</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

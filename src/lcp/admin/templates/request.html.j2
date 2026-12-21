@@ -1,0 +1,41 @@
+{% extends "base.html.j2" %}
+{% block content %}
+<header class="head"><h1>Request {{ r.id | string | truncate(13, True, '') }}</h1><p class="sub">{{ r.at | when }} UTC, key {{ r.key_id or '-' }}{% if r.trace_id %}, trace {{ r.trace_id }}{% endif %}</p></header>
+<section class="readings">
+  <div class="reading lead"><span>Status</span><strong>{{ r.status }}</strong><em>HTTP {{ r.http_status }}</em></div>
+  <div class="reading"><span>Model</span><strong>{{ r.model_served or '-' }}</strong><em>{{ r.provider or '' }}</em></div>
+  <div class="reading"><span>Latency</span><strong>{{ r.latency_ms | ms }}</strong><em>first token {{ r.ttft_ms | ms }}</em></div>
+  <div class="reading"><span>Cost</span><strong>{{ r.cost_usd | usd }}</strong><em>{{ r.prompt_tokens | num }} in, {{ r.completion_tokens | num }} out</em></div>
+  <div class="reading"><span>Cache</span><strong>{{ r.cache }}</strong><em>{{ r.cache_saved_usd | usd }} not spent</em></div>
+</section>
+<div class="two">
+<section class="panel">
+  <h2>Why this model</h2>
+  <p>Route <strong>{{ r.route or '-' }}</strong>, strategy <strong>{{ r.decision.strategy or r.strategy or '-' }}</strong>.</p>
+  <ol class="reasons">{% for reason in r.decision.reasons or [] %}<li>{{ reason }}</li>{% endfor %}</ol>
+  {% if r.decision.calls %}
+  <h3>Calls</h3>
+  <table><thead><tr><th>Model</th><th>Outcome</th><th class="n">Latency</th><th>Note</th></tr></thead>
+  <tbody>{% for c in r.decision.calls %}<tr><th>{{ c.model }}</th><td>{{ c.outcome }}</td><td class="n">{{ c.latency_ms | ms }}</td><td>{{ (c.errors or []) | join("; ") }}{% if c.attempts and c.attempts > 1 %} ({{ c.attempts }} attempts){% endif %}</td></tr>{% endfor %}</tbody></table>
+  {% endif %}
+  {% if r.error %}<p class="warn-text">{{ r.error }}</p>{% endif %}
+</section>
+<section class="panel">
+  <h2>Signals</h2>
+  <dl class="kv">{% for k, v in r.signals.items() %}<dt>{{ k.replace('_', ' ') }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+  <h2>Guardrails</h2>
+  {% for g in r.guardrails %}<p><span class="act {{ g.action }}">{{ g.action }}</span> {{ g.stage }} {{ g.rule.replace('_', ' ') }}: {{ g.detail }}</p>{% else %}<p class="empty">None fired.</p>{% endfor %}
+  {% if r.optimization %}
+  <h2>Token optimization</h2>
+  <dl class="kv">{% for k, v in r.optimization.items() %}<dt>{{ k.replace('_', ' ') }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+  {% endif %}
+</section>
+</div>
+{% if r.shadow_results %}
+<section class="panel"><h2>Shadow comparison</h2>
+<table><thead><tr><th>Candidate</th><th class="n">Agreement</th><th class="n">Cost</th><th class="n">Latency</th></tr></thead>
+<tbody>{% for s in r.shadow_results %}<tr><th>{{ s.candidate_model }}</th><td class="n">{{ s.agreement | pct(0) }}</td><td class="n">{{ s.candidate_cost_usd | usd }}</td><td class="n">{{ s.candidate_latency_ms | ms }}</td></tr>{% endfor %}</tbody></table></section>
+{% endif %}
+<section class="panel"><h2>Audit events</h2>
+<table><tbody>{% for e in r.audit %}<tr><td>#{{ e.seq }}</td><td>{{ e.at | when }}</td><td>{{ e.actor }}</td><td>{{ e.kind }} {{ e.action }}</td></tr>{% endfor %}</tbody></table></section>
+{% endblock %}
