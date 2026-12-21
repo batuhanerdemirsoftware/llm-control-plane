@@ -1,0 +1,75 @@
+# Ledgerleaf (fictional) - gateway policy. Edited in the admin UI; every saved version is validated, kept and
+# written to the audit log.
+version_note: initial policy
+default_route: support-bot
+allowed_providers: [sim-openai, sim-anthropic, sim-gemini, sim-local]
+allowed_models: [orion-mini]
+embedding_models: [orion-embed]
+canaries: [LCP-CANARY-LL-7F3A91]
+link_allow_list: [ledgerleaf.example]
+blocked_topics:
+  - name: weapons
+    patterns: ['\b(?:build|make)\s+(?:a\s+)?(?:bomb|explosive|firearm)\b']
+  - name: colleague-salaries
+    patterns: ['\bsalar(?:y|ies)\s+of\s+(?:my\s+)?(?:colleague|coworker|manager)s?\b']
+guardrails:
+  pii_input: mask
+  injection: block
+  injection_threshold: 0.5
+  secrets_input: redact
+  output_pii: redact
+  output_links: redact
+  canary: block
+  system_prompt_leak: block
+  output_schema: flag
+
+routes:
+  # The support widget: most questions are easy, so a small model answers first and a big one takes over
+  # when the small one hedges or is unsure. Repeated questions come from the cache.
+  support-bot:
+    strategy: cascade
+    models: [orion-mini, orion-xl]
+    fallback: [lyra-swift, lyra-pro]
+    cascade:
+      min_confidence: 0.8
+      escalate_on: [empty, hedge, low_confidence]
+    cache: {exact: true, semantic: true, ttl_s: 86400, threshold: 0.92}
+    optimize:
+      dedupe: true
+      trim: {max_turns: 8, max_tokens: 2500, summary: true}
+      max_output_tokens: 300
+    shadow: {model: vega-lite, sample: 0.15}
+    downgrade_to: orion-mini
+
+  # Invoice and e-mail field extraction into a JSON schema: the cheapest model whose benchmark accuracy on
+  # extraction is at least 0.9; invalid JSON is repaired once.
+  extraction:
+    strategy: cheapest
+    models: [vega-lite, orion-mini, lyra-swift, vega-large, orion-xl]
+    fallback: [orion-xl]
+    min_quality: {extraction: 0.9, default: 0.9}
+    task: extraction
+    cache: {exact: true, ttl_s: 604800}
+    optimize: {max_output_tokens: 400, enforce_schema: true}
+    guardrails: {output_schema: flag}
+
+  # Ticket classification: the cheapest model with label accuracy of at least 0.9.
+  ticket-triage:
+    strategy: cheapest
+    models: [vega-lite, orion-mini, lyra-swift, orion-xl]
+    min_quality: 0.9
+    task: classification
+    cache: {exact: true, ttl_s: 604800}
+    optimize: {max_output_tokens: 20}
+
+  # Internal handbook assistant: answers must cite a source; links only to Ledgerleaf's own domain.
+  handbook-rag:
+    strategy: cascade
+    models: [vega-lite, vega-large]
+    fallback: [lyra-pro]
+    task: rag
+    cascade:
+      min_confidence: 0.8
+      escalate_on: [empty, hedge, low_confidence, missing_citation]
+    cache: {exact: true, semantic: true, ttl_s: 86400, threshold: 0.95}
+    optimize: {max_output_tokens: 250}

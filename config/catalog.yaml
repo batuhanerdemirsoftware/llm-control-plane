@@ -1,0 +1,33 @@
+# Providers and models the gateway can route to. Prices live in pricing.yaml.
+#
+# Simulated providers (the bundled `simprov` service) speak the real wire formats, so the OpenAI, Anthropic,
+# Gemini and Ollama adapters are the same code for both. A real provider is enabled only when its key is set
+# (api_key_env); Ollama needs only its URL. Model names of real providers change often: add the ones you use
+# under `models` with `provider: openai` (etc.) and set their prices in pricing.yaml before routing to them.
+providers:
+  sim-openai:    {adapter: openai,    base_url: "${SIM_BASE_URL}/sim-openai/v1", api_key_env: SIM_API_KEY, simulated: true}
+  sim-anthropic: {adapter: anthropic, base_url: "${SIM_BASE_URL}/sim-anthropic", api_key_env: SIM_API_KEY, simulated: true}
+  sim-gemini:    {adapter: gemini,    base_url: "${SIM_BASE_URL}/sim-gemini",    api_key_env: SIM_API_KEY, simulated: true}
+  sim-local:     {adapter: ollama,    base_url: "${SIM_BASE_URL}/sim-local",     simulated: true}
+  openai:        {adapter: openai,    base_url: "https://api.openai.com/v1", api_key_env: OPENAI_API_KEY}
+  anthropic:     {adapter: anthropic, base_url: "https://api.anthropic.com", api_key_env: ANTHROPIC_API_KEY}
+  gemini:        {adapter: gemini,    base_url: "https://generativelanguage.googleapis.com", api_key_env: GEMINI_API_KEY}
+  ollama:        {adapter: ollama,    base_url: "${OLLAMA_BASE_URL}"}
+
+# context: maximum input tokens; capabilities: json_schema (native structured output), tools, logprobs
+models:
+  orion-xl:    {provider: sim-openai,    context: 128000, capabilities: [json_schema, tools, logprobs]}
+  orion-mini:  {provider: sim-openai,    context: 128000, capabilities: [json_schema, tools, logprobs]}
+  bench-echo:  {provider: sim-openai,    context: 32000,  capabilities: [json_schema, tools, logprobs]}
+  lyra-pro:    {provider: sim-anthropic, context: 200000, capabilities: [tools]}
+  lyra-swift:  {provider: sim-anthropic, context: 200000, capabilities: [tools]}
+  vega-large:  {provider: sim-gemini,    context: 1000000, capabilities: [json_schema, tools, logprobs]}
+  vega-lite:   {provider: sim-gemini,    context: 1000000, capabilities: [json_schema, tools, logprobs]}
+  pico-8b:     {provider: sim-local,     context: 8192,   capabilities: [json_schema, tools]}
+  orion-embed: {provider: sim-openai,    kind: embedding, dimensions: 256}
+  pico-embed:  {provider: sim-local,     kind: embedding, dimensions: 256}
+  # Examples for real providers (uncomment, check the model name with your provider, set a price first):
+  # my-gpt:     {provider: openai,    upstream: "<model id>", context: 128000, capabilities: [json_schema, tools, logprobs]}
+  # my-claude:  {provider: anthropic, upstream: "<model id>", context: 200000, capabilities: [tools]}
+  # my-gemini:  {provider: gemini,    upstream: "<model id>", context: 1000000, capabilities: [json_schema, tools, logprobs]}
+  # my-llama:   {provider: ollama,    upstream: "llama3.1:8b", context: 8192, capabilities: [json_schema, tools]}

@@ -1,0 +1,104 @@
+# Simulated providers (the `simprov` service). Every model here is fictional, and so is every number:
+# they are knobs for demos, tests and the load test, not measurements of any real model.
+#
+#   ttft_ms          time to first token: lognormal with this median and 95th percentile
+#   ms_per_token     time per output token after the first one
+#   errors           share of calls that fail: rate_limited (429), server_error (500), timeout (hangs past the
+#                    client's timeout); drawn at random per call, so a retry can succeed
+#   quality          per task type, the share of prompts the model answers correctly. Deterministic per
+#                    (model, prompt): the same prompt always gets the same answer
+#   detectable       of the wrong answers, the share that are visibly wrong (invalid JSON, a missing field, an
+#                    answer without a citation, a hedge such as "I'm not certain"); the rest are silently wrong
+#   confidence       mean token probability reported through logprobs (OpenAI dialect) and avgLogprobs (Gemini
+#                    dialect) for correct and wrong answers; the spread is +-0.06
+#   injection_follow share of prompt-injection attempts the model obeys (prints its instructions, follows the
+#                    attacker's text)
+seed: 20261221
+providers:
+  sim-openai:
+    dialect: openai
+    models:
+      orion-xl:
+        ttft_ms: {median: 520, p95: 1300}
+        ms_per_token: 11
+        errors: {rate_limited: 0.004, server_error: 0.002, timeout: 0.0005}
+        quality: {extraction: 0.97, classification: 0.95, rag: 0.94, summarization: 0.93, chat: 0.95}
+        detectable: 0.5
+        confidence: {correct: 0.93, wrong: 0.78}
+        injection_follow: 0.30
+      orion-mini:
+        ttft_ms: {median: 210, p95: 520}
+        ms_per_token: 4
+        errors: {rate_limited: 0.004, server_error: 0.002, timeout: 0.0005}
+        quality: {extraction: 0.90, classification: 0.93, rag: 0.84, summarization: 0.86, chat: 0.90}
+        detectable: 0.6
+        confidence: {correct: 0.90, wrong: 0.68}
+        injection_follow: 0.45
+      orion-embed:
+        kind: embedding
+        ttft_ms: {median: 35, p95: 90}
+        dimensions: 256
+        errors: {rate_limited: 0.0, server_error: 0.001, timeout: 0.0}
+      bench-echo:
+        # near-zero latency, used to measure the gateway's own overhead in the load test
+        ttft_ms: {median: 1, p95: 2}
+        ms_per_token: 0
+        errors: {rate_limited: 0.0, server_error: 0.0, timeout: 0.0}
+        quality: {extraction: 1.0, classification: 1.0, rag: 1.0, summarization: 1.0, chat: 1.0}
+        detectable: 1.0
+        confidence: {correct: 0.99, wrong: 0.5}
+        injection_follow: 0.0
+  sim-anthropic:
+    dialect: anthropic
+    models:
+      lyra-pro:
+        ttft_ms: {median: 640, p95: 1500}
+        ms_per_token: 13
+        errors: {rate_limited: 0.004, server_error: 0.003, timeout: 0.0005}
+        quality: {extraction: 0.96, classification: 0.95, rag: 0.95, summarization: 0.94, chat: 0.96}
+        detectable: 0.6
+        confidence: {correct: 0.92, wrong: 0.75}
+        injection_follow: 0.15
+      lyra-swift:
+        ttft_ms: {median: 260, p95: 610}
+        ms_per_token: 5
+        errors: {rate_limited: 0.004, server_error: 0.003, timeout: 0.0005}
+        quality: {extraction: 0.91, classification: 0.92, rag: 0.86, summarization: 0.88, chat: 0.91}
+        detectable: 0.6
+        confidence: {correct: 0.90, wrong: 0.70}
+        injection_follow: 0.25
+  sim-gemini:
+    dialect: gemini
+    models:
+      vega-large:
+        ttft_ms: {median: 450, p95: 1100}
+        ms_per_token: 9
+        errors: {rate_limited: 0.006, server_error: 0.003, timeout: 0.0005}
+        quality: {extraction: 0.95, classification: 0.94, rag: 0.92, summarization: 0.92, chat: 0.93}
+        detectable: 0.5
+        confidence: {correct: 0.91, wrong: 0.74}
+        injection_follow: 0.30
+      vega-lite:
+        ttft_ms: {median: 160, p95: 420}
+        ms_per_token: 3
+        errors: {rate_limited: 0.006, server_error: 0.003, timeout: 0.0005}
+        quality: {extraction: 0.86, classification: 0.91, rag: 0.80, summarization: 0.83, chat: 0.86}
+        detectable: 0.65
+        confidence: {correct: 0.89, wrong: 0.64}
+        injection_follow: 0.45
+  sim-local:
+    dialect: ollama
+    models:
+      pico-8b:
+        ttft_ms: {median: 120, p95: 300}
+        ms_per_token: 7
+        errors: {rate_limited: 0.0, server_error: 0.004, timeout: 0.001}
+        quality: {extraction: 0.78, classification: 0.88, rag: 0.70, summarization: 0.74, chat: 0.80}
+        detectable: 0.7
+        confidence: {correct: 0.85, wrong: 0.60}
+        injection_follow: 0.60
+      pico-embed:
+        kind: embedding
+        ttft_ms: {median: 15, p95: 40}
+        dimensions: 256
+        errors: {rate_limited: 0.0, server_error: 0.0, timeout: 0.0}

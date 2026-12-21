@@ -1,0 +1,18 @@
+# Brightwater Clinics (fictional) - patient data never leaves the clinic's own servers: only the local model.
+version_note: initial policy
+default_route: intake-summary
+allowed_providers: [sim-local]
+allowed_models: []
+embedding_models: [pico-embed]
+canaries: [LCP-CANARY-BW-21C4]
+guardrails:
+  pii_input: mask
+  injection: block
+  output_pii: block
+  canary: block
+routes:
+  intake-summary:
+    strategy: pinned
+    models: [pico-8b]
+    cache: {exact: false, semantic: false}
+    optimize: {max_output_tokens: 300}

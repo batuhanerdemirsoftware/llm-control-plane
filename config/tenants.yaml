@@ -1,0 +1,35 @@
+# Demo tenants, teams, API keys and budgets loaded by `lcp seed` (only into an empty database).
+# All companies are fictional. API key secrets are generated at seed time and written to the keys volume.
+tenants:
+  - id: ledgerleaf
+    name: Ledgerleaf (fictional invoicing SaaS)
+    policy: config/policies/ledgerleaf.yaml
+    teams:
+      - {id: ledgerleaf-support, name: Customer support}
+      - {id: ledgerleaf-finops, name: Finance operations}
+      - {id: ledgerleaf-people, name: People team}
+    keys:
+      - {name: support-bot-prod, team: ledgerleaf-support, routes: [support-bot]}
+      - {name: invoice-extractor, team: ledgerleaf-finops, routes: [extraction, ticket-triage]}
+      - {name: handbook-assistant, team: ledgerleaf-people, routes: [handbook-rag]}
+      - {name: platform-team, routes: null}
+    budgets:
+      - {scope: tenant, period: month, metric: usd, soft: 150, hard: 200}
+      - {scope: team, team: ledgerleaf-support, period: day, metric: usd, soft: 4, hard: 6}
+      - {scope: key, key: handbook-assistant, period: day, metric: tokens, hard: 2000000}
+  - id: brightwater
+    name: Brightwater Clinics (fictional)
+    policy: config/policies/brightwater.yaml
+    teams:
+      - {id: brightwater-intake, name: Patient intake}
+    keys:
+      - {name: intake-app, team: brightwater-intake, routes: null}
+    budgets:
+      - {scope: tenant, period: month, metric: usd, hard: 50}
+  - id: audit-baseline
+    name: Optimization audit baseline (one big model, nothing else)
+    policy: config/policies/audit-baseline.yaml
+    teams: []
+    keys:
+      - {name: baseline-replay, routes: null}
+    budgets: []

@@ -1,0 +1,22 @@
+# Prices in USD per million tokens. as_of is the date these numbers were written down.
+#
+# Every model below is a FICTIONAL model of the bundled simulator; the prices are made up to have a realistic
+# spread between large, small and local models. They say nothing about any real provider.
+#
+# For a real provider: add its models with the prices from the provider's own pricing page, update as_of, and
+# re-check them regularly - providers change prices. A model without a price is routed only when a route pins
+# it, and its cost shows as "unpriced" on the dashboard and in reports.
+as_of: "2026-12-21"
+currency: USD
+models:
+  orion-xl:    {input: "10.00", output: "30.00"}
+  orion-mini:  {input: "0.40",  output: "1.60"}
+  bench-echo:  {input: "0.10",  output: "0.10"}
+  lyra-pro:    {input: "6.00",  output: "24.00"}
+  lyra-swift:  {input: "0.80",  output: "3.20"}
+  vega-large:  {input: "3.50",  output: "10.50"}
+  vega-lite:   {input: "0.15",  output: "0.60"}
+  # self-hosted: the price stands for the GPU time per token of a small local deployment
+  pico-8b:     {input: "0.05",  output: "0.05"}
+  orion-embed: {input: "0.02",  output: "0"}
+  pico-embed:  {input: "0.01",  output: "0"}

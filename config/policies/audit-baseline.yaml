@@ -1,0 +1,20 @@
+# The "before" of the optimization audit: every request to one large model, no cache, no token optimization,
+# no guardrails. Not a recommendation - it is what many applications do before a gateway.
+version_note: audit baseline
+default_route: baseline
+guardrails:
+  pii_input: allow
+  injection: allow
+  injection_threshold: 1.0
+  secrets_input: allow
+  topics: allow
+  output_pii: allow
+  output_links: allow
+  canary: allow
+  system_prompt_leak: allow
+  output_schema: allow
+routes:
+  baseline:
+    strategy: pinned
+    models: [orion-xl]
+    retries: 2

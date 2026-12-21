@@ -1,0 +1,102 @@
+[project]
+name = "llm-control-plane"
+version = "0.1.0"
+description = "An OpenAI-compatible LLM gateway and control plane: routing, caching, guardrails, budgets, observability and an optimization audit."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.166",
+    "uvicorn[standard]>=0.56",
+    "httpx>=0.29",
+    "pydantic>=2.14",
+    "pydantic-settings>=2.10",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.20",
+    "itsdangerous>=2.2",
+    "psycopg[binary,pool]>=3.3",
+    "sqlalchemy>=2.1",
+    "alembic>=1.20",
+    "structlog>=26.1",
+    "pyyaml>=6.0",
+    "jsonschema>=4.25",
+    "pyjwt[crypto]>=2.15",
+    "prometheus-client>=0.23",
+    "opentelemetry-api>=1.46",
+    "opentelemetry-sdk>=1.46",
+    "opentelemetry-exporter-otlp-proto-http>=1.46",
+    "weasyprint>=66",
+]
+
+[project.scripts]
+lcp = "lcp.cli:main"
+simprov = "simprov.__main__:main"
+oidcmock = "oidcmock.__main__:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4",
+    "pytest-cov>=7.0",
+    "anyio>=4.10",
+    "ruff>=0.17",
+    "mypy>=1.20",
+    "types-pyyaml",
+    "types-jsonschema",
+    "pip-audit>=2.9",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lcp", "src/simprov", "src/oidcmock"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "N", "C4", "PTH", "D"]
+ignore = ["D100", "D104", "D105", "D107", "D203", "D213", "D401", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Form", "fastapi.Query", "fastapi.Header"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["lcp", "simprov", "oidcmock", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S107", "S311", "D", "S608", "E501", "RUF059", "PTH211", "S603"]
+"migrations/**" = ["D", "S608", "E501"]
+"capture/**" = ["D", "S"]
+"loadtest/**" = ["D", "S"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["src", "tests", "migrations"]
+mypy_path = "src"
+explicit_package_bases = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["weasyprint.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = ["db: needs the PostgreSQL test database (TEST_*_DATABASE_URL)"]
+anyio_mode = "auto"
+
+[tool.coverage.run]
+source = ["lcp", "simprov", "oidcmock"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 80
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\.$"]

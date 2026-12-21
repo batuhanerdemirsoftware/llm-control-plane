@@ -1,0 +1,108 @@
+# Fresh clone:  cp .env.example .env && docker compose up --build --wait
+#   gateway (OpenAI-compatible)  http://localhost:8080/v1
+#   admin UI                      http://localhost:8081          (sign-in: see README)
+#   mock IdP                      http://localhost:8090
+# Optional: docker compose --profile obs up -d    Jaeger http://localhost:16686, Prometheus http://localhost:9090
+name: lcp
+
+x-app: &app
+  image: lcp:runtime
+  env_file: .env
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  gateway:
+    <<: *app
+    build: {context: ., target: runtime}
+    command: ["lcp", "serve-gateway", "--port", "8000"]
+    environment:
+      DATABASE_URL: postgresql://lcp_gateway:${LCP_GATEWAY_PASSWORD:?}@db:5432/lcp
+      SIM_BASE_URL: http://simprov:9000
+      OTEL_SERVICE_NAME: lcp-gateway
+    ports: ["127.0.0.1:8080:8000"]
+    networks: [data, providers, web]
+    volumes: [keys:/keys]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      simprov: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 5s
+
+  # The simulated providers: OpenAI, Anthropic, Gemini and Ollama wire formats, fictional models.
+  simprov:
+    <<: *app
+    command: ["simprov", "serve", "--port", "9000"]
+    environment:
+      OTEL_SERVICE_NAME: simulated-providers
+    networks: [providers]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/healthz', timeout=3)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["sh", "-c", "alembic upgrade head && lcp seed"]
+    environment:
+      MIGRATIONS_DATABASE_URL: postgresql+psycopg://lcp_owner:${LCP_OWNER_PASSWORD:?}@db:5432/lcp
+      DATABASE_URL: postgresql://lcp_admin:${LCP_ADMIN_PASSWORD:?}@db:5432/lcp
+      SIM_BASE_URL: http://simprov:9000
+    networks: [data]
+    volumes: [keys:/keys]
+    depends_on:
+      db: {condition: service_healthy}
+
+  db:
+    image: pgvector/pgvector:0.8.1-pg17@sha256:3e8b3adfd27b5707128f60956f62a793c3c9326ea8cfaf0eab7adccb5d700b21
+    networks: [data]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      LCP_OWNER_PASSWORD: ${LCP_OWNER_PASSWORD:?}
+      LCP_GATEWAY_PASSWORD: ${LCP_GATEWAY_PASSWORD:?}
+      LCP_ADMIN_PASSWORD: ${LCP_ADMIN_PASSWORD:?}
+      EXTRA_DATABASES: lcp_test
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/db/init-db.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d lcp"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  # docker compose --profile tests run --rm tests
+  tests:
+    image: lcp:dev
+    build: {context: ., target: dev}
+    profiles: [tests]
+    env_file: .env
+    environment:
+      TEST_DATABASE_URL: postgresql://lcp_gateway:${LCP_GATEWAY_PASSWORD:?}@db:5432/lcp_test
+      TEST_ADMIN_DATABASE_URL: postgresql://lcp_admin:${LCP_ADMIN_PASSWORD:?}@db:5432/lcp_test
+      TEST_OWNER_DATABASE_URL: postgresql+psycopg://lcp_owner:${LCP_OWNER_PASSWORD:?}@db:5432/lcp_test
+    networks: [data]
+    depends_on:
+      db: {condition: service_healthy}
+    command: ["pytest"]
+
+networks:
+  data:
+    internal: true
+  providers:
+    internal: true
+  web: {}
+
+volumes:
+  pgdata: {}
+  keys: {}
