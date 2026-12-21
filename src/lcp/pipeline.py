@@ -43,7 +43,7 @@ from lcp.guardrails.engine import (
 )
 from lcp.policy import Action, Escalation, Policy, Route, resolve_route
 from lcp.providers.base import ProviderError
-from lcp.resilience import Attempts, BreakerState, RetryPolicy, with_retries
+from lcp.resilience import Attempts, BreakerOpenError, BreakerState, RetryPolicy, with_retries
 from lcp.routing import Plan
 from lcp.scoring import agreement
 from lcp.signals import Signals, compute_signals
@@ -511,7 +511,7 @@ class Pipeline:
         metrics.cache.labels(ctx.tenant, kind if entry else "miss").inc()
         if entry is None:
             return None
-        await store.cache_hit(entry.id)
+        self.state.writer.put("cache_hit", {"entry_id": entry.id})
         ctx.rec["cache"] = kind
         ctx.rec["cache_saved_usd"] = entry.cost_usd
         ctx.rec["decision"]["cache_similarity"] = round(entry.similarity, 4)
@@ -614,7 +614,8 @@ class Pipeline:
                     breaker, policy, attempts, deadline,
                 )  # fmt: skip
             except ProviderError as exc:
-                state.metrics.provider_errors.labels(model.provider, str(exc.status)).inc()
+                status = "breaker_open" if isinstance(exc, BreakerOpenError) else str(exc.status)
+                state.metrics.provider_errors.labels(model.provider, status).inc()
                 call.outcome = "failed"
                 raise
             finally:

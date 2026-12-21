@@ -33,3 +33,11 @@ tenants:
     keys:
       - {name: baseline-replay, routes: null}
     budgets: []
+  - id: loadtest
+    name: Load test (k6)
+    policy: config/policies/loadtest.yaml
+    rpm: 1000000
+    teams: []
+    keys:
+      - {name: k6, routes: null, rpm: 1000000}
+    budgets: []

@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import uuid
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -237,11 +238,6 @@ class Store:
                 (tenant, scope, context, prompt, vector, Jsonb(response), model, cost, ttl_s, request_id),
             )
 
-    async def cache_hit(self, entry_id: int) -> None:
-        """Count a hit."""
-        async with self.pool.connection() as conn:
-            await conn.execute("update lcp.cache_entries set hits = hits + 1 where id = %s", (entry_id,))
-
     async def cache_prune(self) -> int:
         """Delete expired entries."""
         async with self.pool.connection() as conn:
@@ -386,6 +382,7 @@ class Writer:
         reviews = [i for k, i in items if k == "review"]
         shadows = [i for k, i in items if k == "shadow"]
         touched = {i["key_id"] for k, i in items if k == "touch"}
+        hits = Counter(i["entry_id"] for k, i in items if k == "cache_hit")
         async with self.pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
             if requests:
                 cols = ", ".join(_REQUEST_COLUMNS)
@@ -417,6 +414,11 @@ class Writer:
                 )
             if touched:
                 await cur.execute("update lcp.api_keys set last_used_at = now() where id = any(%s)", (sorted(touched),))
+            if hits:  # one update per entry and batch: hot entries would otherwise serialize requests on a row lock
+                await cur.executemany(
+                    "update lcp.cache_entries set hits = hits + %s where id = %s",
+                    [(n, i) for i, n in sorted(hits.items())],
+                )
 
 
 def dumps(value: Any) -> str:

@@ -1,0 +1,21 @@
+# The load test's tenant (loadtest/k6.js). Default guardrails stay on, so the overhead measured is what a
+# real tenant pays: authentication, rate limits, input checks, routing, budgets, logging and the audit event.
+version_note: load test
+routes:
+  # a ~1 ms simulated model: what is left is the gateway's own overhead
+  echo:
+    models: [bench-echo]
+  # the same, answered from the exact cache after the first request
+  echo-cached:
+    models: [bench-echo]
+    cache: {exact: true, ttl_s: 3600}
+  # a realistic model, with and without the cache
+  mini:
+    models: [orion-mini]
+  mini-cached:
+    models: [orion-mini]
+    cache: {exact: true, ttl_s: 3600}
+  # sim-openai first; when it fails, the breaker opens and requests go to sim-anthropic
+  failover:
+    models: [orion-mini]
+    fallback: [lyra-swift]

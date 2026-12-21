@@ -30,7 +30,9 @@ def seed(conninfo: str, tenants_path: Path, catalog: Catalog, pepper: str, keys_
             tid = tenant["id"]
             policy_text = (root / tenant["policy"]).read_text()
             parse_policy(policy_text, catalog)  # refuse to seed an invalid policy
-            conn.execute("insert into lcp.tenants (id, name) values (%s, %s)", (tid, tenant["name"]))
+            conn.execute(
+                "insert into lcp.tenants (id, name, rpm) values (%s, %s, %s)", (tid, tenant["name"], tenant.get("rpm"))
+            )
             for team in tenant.get("teams", []):
                 conn.execute(
                     "insert into lcp.teams (id, tenant_id, name) values (%s, %s, %s)", (team["id"], tid, team["name"])
@@ -45,9 +47,17 @@ def seed(conninfo: str, tenants_path: Path, catalog: Catalog, pepper: str, keys_
                 key_id, full, secret = new_key()
                 key_ids[key["name"]] = key_id
                 conn.execute(
-                    "insert into lcp.api_keys (id, tenant_id, team_id, name, secret_hash, routes, created_by) "
-                    "values (%s, %s, %s, %s, %s, %s, 'seed')",
-                    (key_id, tid, key.get("team"), key["name"], hash_secret(pepper, secret), key.get("routes")),
+                    "insert into lcp.api_keys (id, tenant_id, team_id, name, secret_hash, routes, rpm, created_by) "
+                    "values (%s, %s, %s, %s, %s, %s, %s, 'seed')",
+                    (
+                        key_id,
+                        tid,
+                        key.get("team"),
+                        key["name"],
+                        hash_secret(pepper, secret),
+                        key.get("routes"),
+                        key.get("rpm"),
+                    ),
                 )
                 issued[f"{tid}/{key['name']}"] = {"key": full, "id": key_id, "tenant": tid}
             for budget in tenant.get("budgets", []):

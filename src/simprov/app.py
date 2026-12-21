@@ -22,12 +22,13 @@ import json
 import math
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import asdict
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from opentelemetry import propagate, trace
 
 from simprov.config import SimModel
 from simprov.engine import Engine, Failure, Fault, Reply
@@ -82,6 +83,18 @@ class SimError(Exception):
 def create_app(engine: Engine, api_key: str, admin_token: str) -> FastAPI:
     """Build the simulator app."""
     app = FastAPI(title="simprov", docs_url=None, redoc_url=None, openapi_url=None)
+    tracer = trace.get_tracer("simprov")
+
+    @app.middleware("http")
+    async def traced(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        """Join the caller's trace, so app -> gateway -> provider shows as one trace."""
+        parent = propagate.extract(dict(request.headers))
+        name = f"simulated {request.method} {request.url.path}"
+        with tracer.start_as_current_span(name, context=parent, kind=trace.SpanKind.SERVER) as span:
+            span.set_attribute("simulated", True)
+            response = await call_next(request)
+            span.set_attribute("http.status_code", response.status_code)
+            return response
 
     def provider_model(provider: str, name: str, dialect: str) -> SimModel:
         if engine.config.dialect_of(provider) != dialect:

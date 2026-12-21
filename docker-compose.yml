@@ -23,8 +23,9 @@ services:
       DATABASE_URL: postgresql://lcp_gateway:${LCP_GATEWAY_PASSWORD:?}@db:5432/lcp
       SIM_BASE_URL: http://simprov:9000
       OTEL_SERVICE_NAME: lcp-gateway
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     ports: ["127.0.0.1:8760:8000"]
-    networks: [data, providers, web]
+    networks: [data, providers, web, obs]
     volumes: [keys:/keys]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -80,9 +81,10 @@ services:
   simprov:
     <<: *app
     command: ["simprov", "serve", "--port", "9000"]
+    networks: [providers, obs]
     environment:
       OTEL_SERVICE_NAME: simulated-providers
-    networks: [providers]
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/healthz', timeout=3)"]
       interval: 3s
@@ -121,6 +123,26 @@ services:
       retries: 30
       start_period: 10s
 
+  # Observability (optional):
+  #   OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 docker compose --profile obs up -d
+  jaeger:
+    image: jaegertracing/jaeger:2.13.0@sha256:d5e5fe1c2b2f663b07c28c6f7cc5a6e61aef076752dab8df8eeb6b0f5494c94b
+    profiles: [obs]
+    ports: ["127.0.0.1:16686:16686"]
+    networks: [obs, web]
+
+  prometheus:
+    image: prom/prometheus:v3.8.1@sha256:2b6f734e372c1b4717008f7d0a0152316aedd4d13ae17ef1e3268dbfaf68041b
+    profiles: [obs]
+    user: "10001"  # reads the gateway's metrics token (mode 0600, owned by the app user)
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus"]
+    ports: ["127.0.0.1:9090:9090"]
+    networks: [obs, web]
+    volumes:
+      - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - keys:/keys:ro
+    tmpfs: ["/prometheus:mode=1777"]  # local metrics only; nothing to keep between runs
+
   # Operator tools: docker compose --profile tools run --rm runner lcp bench | lcp audit
   runner:
     <<: *app
@@ -157,6 +179,8 @@ networks:
   providers:
     internal: true
   web: {}
+  obs:
+    internal: true
 
 volumes:
   idp: {}
