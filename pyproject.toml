@@ -73,7 +73,7 @@ known-first-party = ["lcp", "simprov", "oidcmock", "tests"]
 "src/lcp/synth.py" = ["E501"]  # data tables
 "src/lcp/admin/views.py" = ["E501"]  # SVG markup
 "capture/**" = ["D", "S"]
-"loadtest/**" = ["D", "S"]
+"loadtest/**" = ["D", "S", "E501", "T201"]
 
 [tool.mypy]
 strict = true

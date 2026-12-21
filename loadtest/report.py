@@ -2,8 +2,9 @@
 
 import json
 import sys
+from pathlib import Path
 
-summary = json.load(open(sys.argv[1]))
+summary = json.loads(Path(sys.argv[1]).read_text())
 before, after = json.loads(sys.argv[2]), json.loads(sys.argv[3])
 rate, phase_s = sys.argv[4], sys.argv[5]
 metrics = summary["metrics"]
@@ -25,7 +26,9 @@ labels = {
     "failover_outage": "Failover route, sim-openai failing every call",
     "failover_after": "Failover route, after the outage",
 }
-print(f"k6 at {rate} requests/s per phase, {phase_s} s phases (failover: {2 * int(phase_s)} s, outage in the middle).\n")
+print(
+    f"k6 at {rate} requests/s per phase, {phase_s} s phases (failover: {2 * int(phase_s)} s, outage in the middle).\n"
+)
 print("| Phase | Requests | p50 ms | p95 ms | p99 ms | Failed |")
 print("|---|---|---|---|---|---|")
 values = {}
@@ -43,10 +46,14 @@ print(f"\nGateway overhead (gateway minus direct, same model): p50 {overhead50:.
 sim = json.loads(sys.argv[6])
 injected = sum(v for k, v in sim["failures"].items() if k.endswith(":injected"))
 short = sum(v for k, v in errors.items() if k.endswith("breaker_open"))
-print(f"During the outage {values_n['failover_outage']} requests were sent; {injected} calls reached the failing provider "
-      f"(the rest were stopped by its open circuit breaker: {short:.0f} skipped attempts) and "
-      f"{fallbacks:.0f} requests were answered by the fallback model.")
-print("Failed provider attempts, all phases: "
-      + (", ".join(f"{k}: {v:.0f}" for k, v in sorted(errors.items()) if v and not k.endswith("breaker_open")) or "none")
-      + " (the simulator's configured background error rates, retried or failed over).")
+print(
+    f"During the outage {values_n['failover_outage']} requests were sent; {injected} calls reached the failing provider "
+    f"(the rest were stopped by its open circuit breaker: {short:.0f} skipped attempts) and "
+    f"{fallbacks:.0f} requests were answered by the fallback model."
+)
+print(
+    "Failed provider attempts, all phases: "
+    + (", ".join(f"{k}: {v:.0f}" for k, v in sorted(errors.items()) if v and not k.endswith("breaker_open")) or "none")
+    + " (the simulator's configured background error rates, retried or failed over)."
+)
 print(f"Log items dropped by the background writer: {after['writer_dropped'] - before['writer_dropped']:.0f}.")
