@@ -102,7 +102,6 @@ class Budgets:
             [b.id for b in budgets],
             reservation.periods,
             [amount(b, cost, tokens) for b in budgets],
-            [b.hard_limit for b in budgets],
             self.ttl_s,
         )
         if failed:

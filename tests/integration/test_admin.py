@@ -51,8 +51,14 @@ class Admin:
         done = await self.client.get(f"{target.path}?{target.query}")
         return await self.client.get(done.headers["location"]) if done.status_code == 303 else done
 
-    async def post(self, path: str, data: dict[str, str]) -> httpx.Response:
-        return await self.client.post(path, data={"csrf": await self.csrf("/keys"), **data})
+    async def post(self, path: str, data: dict[str, str], page: str = "/keys") -> httpx.Response:
+        """Post a form the way the browser does: with the page's CSRF token and the tenant it was shown for."""
+        text = (await self.client.get(page)).text
+        csrf = re.search(r'name="csrf" value="([^"]+)"', text)
+        tenant = re.search(r'name="tenant" value="([^"]+)"', text)
+        assert csrf, text[:400]
+        fields = {"csrf": csrf.group(1), **({"tenant": tenant.group(1)} if tenant else {}), **data}
+        return await self.client.post(path, data=fields)
 
 
 @pytest.fixture
@@ -104,6 +110,17 @@ async def test_tenant_isolation_and_roles(admin: Admin, harness: Harness) -> Non
     assert "Owners change limits" in budgets.text
 
 
+async def test_a_form_cannot_change_a_tenant_it_was_not_shown_for(admin: Admin, harness: Harness) -> None:
+    await admin.sign_in("priya.raman@ledgerleaf.example")  # owner of every tenant
+    shown = (await admin.client.get("/keys?tenant=ledgerleaf")).text  # tab 1
+    csrf = re.search(r'name="csrf" value="([^"]+)"', shown)
+    assert csrf and 'name="tenant" value="ledgerleaf"' in shown
+    await admin.client.get("/keys?tenant=brightwater")  # tab 2 switches the session's tenant
+    stale = await admin.client.post("/keys", data={"csrf": csrf.group(1), "tenant": "ledgerleaf", "name": "x"})
+    assert stale.status_code == 403 and "another tenant" in stale.text
+    assert harness.sql("select count(*) from lcp.api_keys where name = 'x'") == [(0,)]
+
+
 async def test_forms_need_the_csrf_token(admin: Admin) -> None:
     await admin.sign_in("jonas.berger@ledgerleaf.example")
     forged = await admin.client.post("/keys", data={"csrf": "forged", "name": "x"})
@@ -113,10 +130,12 @@ async def test_forms_need_the_csrf_token(admin: Admin) -> None:
 async def test_created_key_works_once_shown_and_revoking_it_stops_it(admin: Admin, harness: Harness) -> None:
     await admin.sign_in("jonas.berger@ledgerleaf.example")
     created = await admin.post("/keys", {"name": "billing-worker", "routes": "ticket-triage", "rpm": "30"})
-    assert created.status_code == 303
-    page = (await admin.client.get("/keys")).text
-    key = re.search(r'<code class="secret">(lcp_[^<]+)</code>', page)
-    assert key, "the new key is shown once"
+    assert created.status_code == 200
+    key = re.search(r'<code class="secret">(lcp_[^<]+)</code>', created.text)
+    assert key, "the new key is shown once, in the response"
+    # the session cookie is signed, not encrypted: the key must not travel in it
+    cookies = " ".join(created.headers.get_list("set-cookie")) + " ".join(admin.client.cookies.values())
+    assert key.group(1) not in cookies and key.group(1).split("_")[2] not in cookies
     assert 'class="secret"' not in (await admin.client.get("/keys")).text  # and never again
     headers = {"authorization": f"Bearer {key.group(1)}"}
     body = {"model": "ticket-triage", "messages": [{"role": "user", "content": "Text: please cancel my plan"}]}
@@ -177,15 +196,13 @@ async def test_screens_render_with_traffic(admin: Admin, harness: Harness) -> No
     detail = await admin.client.get(f"/requests/{first.headers['x-lcp-request-id']}")
     assert "Why this model" in detail.text and "cascade" in detail.text
     assert (await admin.client.get("/requests/not-a-uuid")).status_code == 404
-    verify = await admin.client.post("/audit/verify", data={"csrf": await admin.csrf("/audit")})
+    verify = await admin.post("/audit/verify", {}, page="/audit")
     assert verify.status_code == 303
     assert "Chain intact" in (await admin.client.get("/audit")).text
     budget_id = harness.sql("select id from lcp.budgets where tenant_id = 'ledgerleaf' and scope = 'tenant'")[0][0]
-    saved = await admin.client.post(
-        f"/budgets/{budget_id}", data={"csrf": await admin.csrf("/budgets"), "soft": "300", "hard": "400"}
-    )
+    saved = await admin.post(f"/budgets/{budget_id}", {"soft": "300", "hard": "400"}, page="/budgets")
     assert saved.status_code == 303
     assert harness.sql("select soft_limit, hard_limit from lcp.budgets where id = %s", budget_id)[0] == (300, 400)
-    purge = await admin.client.post("/cache/purge", data={"csrf": await admin.csrf("/budgets")})
+    purge = await admin.post("/cache/purge", {}, page="/budgets")
     assert purge.status_code == 303
     assert harness.sql("select count(*) from lcp.cache_entries where tenant_id = 'ledgerleaf'") == [(0,)]

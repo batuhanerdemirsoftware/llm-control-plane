@@ -50,6 +50,15 @@ class RateLimiter:
             self._buckets[key] = bucket
         return bucket.take(now)
 
+    def peek(self, key: str, rpm: int) -> float:
+        """Like `check`, without taking a token: 0 if a token is available, else the seconds to wait."""
+        bucket = self._buckets.get(key)
+        if bucket is None or bucket.capacity != rpm:
+            return 0.0
+        now = self._clock()
+        tokens = min(bucket.capacity, bucket.tokens + (now - bucket.updated) * bucket.rate_per_s)
+        return 0.0 if tokens >= 1 else (1 - tokens) / bucket.rate_per_s
+
     def acquire(self, key: str, limit: int) -> bool:
         """Start a request for this key if fewer than `limit` are in flight."""
         if self._in_flight.get(key, 0) >= limit:

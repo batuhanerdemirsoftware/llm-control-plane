@@ -28,7 +28,7 @@ def collect(url: str, token: str) -> dict[str, object]:
                 key = f"{sample.labels['provider']} {sample.labels['status']}"
                 errors: dict[str, float] = out["provider_errors"]  # type: ignore[assignment]
                 errors[key] = errors.get(key, 0.0) + sample.value
-            elif sample.name == "lcp_writer_dropped_total":
+            elif sample.name == "lcp_writer_dropped":  # a gauge: the writer's running count
                 out["writer_dropped"] = sample.value
             elif sample.name == "lcp_gateway_overhead_seconds_bucket":
                 buckets: dict[str, float] = out["overhead_buckets"]  # type: ignore[assignment]

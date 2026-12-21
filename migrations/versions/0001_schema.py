@@ -172,6 +172,7 @@ create table lcp.cache_entries (
     context_hash text not null,
     prompt_hash text not null,
     embedding vector({EMBED_DIM}),
+    meaning_key text,  -- semantic hits need an equal content-word set (lcp.embeddings.meaning_key)
     response jsonb not null,
     model text not null,
     cost_usd numeric not null default 0,
@@ -182,6 +183,7 @@ create table lcp.cache_entries (
 );
 create index on lcp.cache_entries (tenant_id, scope_key, context_hash, prompt_hash);
 create index on lcp.cache_entries using hnsw (embedding vector_cosine_ops);
+create index on lcp.cache_entries (tenant_id, scope_key, context_hash, meaning_key);
 
 create table lcp.idempotency (
     tenant_id text not null,
@@ -265,30 +267,34 @@ create trigger audit_chain before insert on lcp.audit_events
 -- Reserve amounts[i] on budget ids[i] for every i, or on none of them. A budget with a hard limit is locked
 -- (its usage row, FOR UPDATE) while its used + live reservations + amount is compared with the limit, so two
 -- gateways cannot both take the last of a budget. Returns the 1-based index of the first budget that would go
--- over its hard limit (nothing is reserved then), or 0.
+-- over its hard limit (nothing is reserved then), or 0. The hard limit is read here, not passed in, and the
+-- functions run as the owner (security definer): the gateway role can read usage but cannot write it directly,
+-- so even a compromised gateway cannot reset spend or raise a limit.
 create function lcp.reserve_budgets(res uuid, ids integer[], periods timestamptz[], amounts numeric[],
-                                    hard numeric[], ttl_s integer) returns integer
-language plpgsql as $$
+                                    ttl_s integer) returns integer
+language plpgsql security definer set search_path = lcp, pg_temp as $$
 declare
     i integer;
     current_used numeric;
     current_reserved numeric;
+    limit_value numeric;
 begin
     for i in 1 .. coalesce(array_length(ids, 1), 0) loop
         insert into lcp.budget_usage (budget_id, period_start) values (ids[i], periods[i])
             on conflict do nothing;
         select used into current_used from lcp.budget_usage
             where budget_id = ids[i] and period_start = periods[i] for update;
-        if hard[i] is not null then
+        select hard_limit into limit_value from lcp.budgets where id = ids[i];
+        if limit_value is not null then
             select coalesce(sum(amount), 0) into current_reserved from lcp.budget_reservations
                 where budget_id = ids[i] and period_start = periods[i] and expires_at > now();
-            if current_used + current_reserved + amounts[i] > hard[i] then
+            if current_used + current_reserved + greatest(amounts[i], 0) > limit_value then
                 delete from lcp.budget_reservations where reservation = res;
                 return i;
             end if;
         end if;
         insert into lcp.budget_reservations (reservation, budget_id, period_start, amount, expires_at)
-            values (res, ids[i], periods[i], amounts[i], now() + make_interval(secs => ttl_s));
+            values (res, ids[i], periods[i], greatest(amounts[i], 0), now() + make_interval(secs => least(ttl_s, 3600)));
     end loop;
     return 0;
 end
@@ -296,13 +302,13 @@ $$;
 
 -- Replace a reservation with the actual amounts.
 create function lcp.settle_budgets(res uuid, ids integer[], periods timestamptz[], actual numeric[])
-returns void language plpgsql as $$
+returns void language plpgsql security definer set search_path = lcp, pg_temp as $$
 declare
     i integer;
 begin
     delete from lcp.budget_reservations where reservation = res;
     for i in 1 .. coalesce(array_length(ids, 1), 0) loop
-        insert into lcp.budget_usage (budget_id, period_start, used) values (ids[i], periods[i], actual[i])
+        insert into lcp.budget_usage (budget_id, period_start, used) values (ids[i], periods[i], greatest(actual[i], 0))
             on conflict (budget_id, period_start) do update set used = lcp.budget_usage.used + excluded.used;
     end loop;
 end
@@ -314,8 +320,7 @@ revoke execute on all functions in schema lcp from public;
 grant select on lcp.tenants, lcp.teams, lcp.policies, lcp.budgets, lcp.quality_scores to lcp_gateway;
 grant select (id, tenant_id, team_id, name, secret_hash, routes, rpm, revoked_at), update (last_used_at)
     on lcp.api_keys to lcp_gateway;
-grant select, insert, update on lcp.budget_usage to lcp_gateway;
-grant select, insert, delete on lcp.budget_reservations to lcp_gateway;
+grant select on lcp.budget_usage, lcp.budget_reservations to lcp_gateway;  -- writes only through the functions
 grant select, insert on lcp.budget_alerts to lcp_gateway;
 grant insert on lcp.requests, lcp.review_queue, lcp.shadow_results to lcp_gateway;
 grant select (tenant_id, model_served, latency_ms, at, status) on lcp.requests to lcp_gateway;
@@ -324,9 +329,8 @@ grant update (hits) on lcp.cache_entries to lcp_gateway;
 grant select, insert, update, delete on lcp.idempotency to lcp_gateway;
 grant insert on lcp.audit_events to lcp_gateway;
 grant usage on sequence lcp.review_queue_id_seq, lcp.shadow_results_id_seq, lcp.cache_entries_id_seq to lcp_gateway;
-grant execute on function lcp.reserve_budgets(uuid, integer[], timestamptz[], numeric[], numeric[], integer),
+grant execute on function lcp.reserve_budgets(uuid, integer[], timestamptz[], numeric[], integer),
     lcp.settle_budgets(uuid, integer[], timestamptz[], numeric[]) to lcp_gateway;
-grant usage on sequence lcp.budget_reservations_id_seq to lcp_gateway;
 
 grant select on all tables in schema lcp to lcp_admin;
 grant insert, update on lcp.tenants, lcp.teams, lcp.api_keys, lcp.policies, lcp.budgets to lcp_admin;

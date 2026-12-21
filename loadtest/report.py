@@ -40,16 +40,23 @@ for name, label in labels.items():
     print(f"| {label} | {n} | {p50:.1f} | {p95:.1f} | {p99:.1f} | {fail:.2%} |")
 overhead50 = values["gateway_echo"][0] - values["direct_echo"][0]
 overhead95 = values["gateway_echo"][1] - values["direct_echo"][1]
-fallbacks = after["fallbacks"] - before["fallbacks"]
 errors = {k: v - before["provider_errors"].get(k, 0) for k, v in after["provider_errors"].items()}
 print(f"\nGateway overhead (gateway minus direct, same model): p50 {overhead50:.1f} ms, p95 {overhead95:.1f} ms.")
 sim = json.loads(sys.argv[6])
 injected = sum(v for k, v in sim["failures"].items() if k.endswith(":injected"))
-short = sum(v for k, v in errors.items() if k.endswith("breaker_open"))
+
+
+def outage_delta(name: str) -> float:
+    """A gateway counter's change between the outage's start and end (read by k6 at those moments)."""
+    return float(metrics[f"outage_{name}_end"]["values"]["value"] - metrics[f"outage_{name}_start"]["values"]["value"])
+
+
 print(
-    f"During the outage {values_n['failover_outage']} requests were sent; {injected} calls reached the failing provider "
-    f"(the rest were stopped by its open circuit breaker: {short:.0f} skipped attempts) and "
-    f"{fallbacks:.0f} requests were answered by the fallback model."
+    f"During the outage {values_n['failover_outage']} requests were sent. {injected} attempts reached the failing "
+    "provider (counted by the simulator, which injects failures only during the outage); after that its circuit "
+    f"breaker answered {outage_delta('breaker_skipped'):.0f} calls without calling it, and "
+    f"{outage_delta('fallbacks'):.0f} requests were answered by the fallback model (gateway counters read by k6 when "
+    "the outage started and ended, so requests in flight at those moments shift these two counts slightly)."
 )
 print(
     "Failed provider attempts, all phases: "

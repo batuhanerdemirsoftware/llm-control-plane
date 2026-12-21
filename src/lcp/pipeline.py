@@ -30,7 +30,7 @@ from lcp import openai_api as api
 from lcp.budgets import DEFAULT_OUTPUT_ESTIMATE, BudgetExceededError, Reservation, applicable, period_start
 from lcp.cascade import escalation_reason
 from lcp.chat import ChatMessage, ChatRequest, ChatResult, Delta, Usage
-from lcp.embeddings import embed, to_pgvector
+from lcp.embeddings import embed, meaning_key, to_pgvector
 from lcp.guardrails.engine import (
     Finding,
     GuardrailBlockedError,
@@ -128,6 +128,11 @@ class Served:
         if any(c is None for c in costs):
             return None
         return sum((c for c in costs if c is not None), Decimal(0))
+
+    @property
+    def priced_cost(self) -> Decimal:
+        """The cost of the priced calls (what budgets are charged even when one call is unpriced)."""
+        return sum((c.cost for c in self.calls if c.attempts and c.cost is not None), Decimal(0))
 
     @property
     def usage(self) -> Usage:
@@ -380,7 +385,8 @@ class Pipeline:
             self.finish(ctx, "error", 503, "no model available")
             raise api.APIError(503, "no model of this route is available", "no_model_available", "server_error")
 
-        cost_estimate, token_estimate = self._estimate(plan, signals, optimized)
+        repair = optimized.json_schema is not None and route.optimize.enforce_schema
+        cost_estimate, token_estimate = self._estimate(plan, signals, optimized, repair)
         try:
             with _tracer.start_as_current_span("budget.reserve"):
                 ctx.reservation = await state.budgets.reserve(budgets, cost_estimate, token_estimate, ctx.at)
@@ -458,25 +464,41 @@ class Pipeline:
         ):
             vector = to_pgvector(embed(optimized.last_user, state.settings.embed_dim)) if route.cache.semantic else None
             response = _cache_record(final_text, final.usage)
-            await state.store.cache_put(ctx.tenant, scope, context_hash, prompt_hash, vector, response, served.model,
-                                        served.cost or Decimal(0), route.cache.ttl_s, ctx.id)  # fmt: skip
+            meaning = meaning_key(optimized.last_user) if route.cache.semantic else None
+            await state.store.cache_put(ctx.tenant, scope, context_hash, prompt_hash, vector, meaning, response,
+                                        served.model, served.cost or Decimal(0), route.cache.ttl_s, ctx.id)  # fmt: skip
 
         body = api.completion_body(ctx.request_id, served.model, final)
         self.finish(ctx, "ok", 200)
         self._maybe_shadow(ctx, route_name, route, optimized, served, signals, outcome is not None and not withheld)
         return JSONResponse(body, headers=self._headers(ctx))
 
-    def _estimate(self, plan: Plan, signals: Signals, request: ChatRequest) -> tuple[Decimal, int]:
-        """Worst-case cost and tokens of serving this plan (all cascade steps, or the dearest fallback)."""
+    def _estimate(self, plan: Plan, signals: Signals, request: ChatRequest, repair: bool) -> tuple[Decimal, int]:
+        """Worst-case cost and tokens of serving this plan.
+
+        Every cascade step plus the dearest fallback, or the dearest of the first model and its fallbacks; plus one
+        schema-repair call when the route repairs. The output is the request's cap, or DEFAULT_OUTPUT_ESTIMATE when
+        neither the client nor the route caps it.
+        """
         output = request.max_tokens or DEFAULT_OUTPUT_ESTIMATE
         catalog = self.state.catalog
+
+        def cost_of(model: str) -> Decimal:
+            return catalog.cost(model, signals.prompt_tokens, output) or Decimal(0)
+
+        one_call = signals.prompt_tokens + output
+        dearest = max((cost_of(m) for m in [*plan.models, *plan.fallback]), default=Decimal(0))
         if plan.cascade is not None:
-            names = plan.models
-            cost = sum((catalog.cost(m, signals.prompt_tokens, output) or Decimal(0) for m in names), Decimal(0))
-            return cost, (signals.prompt_tokens + output) * len(names)
-        names = [*plan.models[:1], *plan.fallback]
-        cost = max((catalog.cost(m, signals.prompt_tokens, output) or Decimal(0) for m in names), default=Decimal(0))
-        return cost, signals.prompt_tokens + output
+            cost = sum((cost_of(m) for m in plan.models), Decimal(0)) + max(
+                (cost_of(m) for m in plan.fallback), default=Decimal(0)
+            )
+            calls = len(plan.models) + (1 if plan.fallback else 0)
+        else:
+            cost = max((cost_of(m) for m in [*plan.models[:1], *plan.fallback]), default=Decimal(0))
+            calls = 1
+        if repair:
+            cost, calls = cost + dearest, calls + 1
+        return cost, one_call * calls
 
     def _cacheable(self, route: Route, request: ChatRequest, inputs: InputOutcome) -> tuple[bool, str]:
         if not (route.cache.exact or route.cache.semantic):
@@ -505,7 +527,10 @@ class Pipeline:
             single_turn = sum(1 for m in request.conversation) == 1
             if entry is None and route.cache.semantic and single_turn:
                 vector = to_pgvector(embed(request.last_user, self.state.settings.embed_dim))
-                entry = await store.cache_semantic(ctx.tenant, scope, context_hash, vector, route.cache.threshold)
+                meaning = meaning_key(request.last_user)
+                entry = await store.cache_semantic(
+                    ctx.tenant, scope, context_hash, vector, meaning, route.cache.threshold
+                )
                 kind = "hit_semantic"
             span.set_attribute("lcp.cache", kind if entry else "miss")
         metrics.cache.labels(ctx.tenant, kind if entry else "miss").inc()
@@ -580,7 +605,7 @@ class Pipeline:
         cost = Decimal(0)
         tokens = 0
         if served is not None:
-            cost = served.cost or Decimal(0)
+            cost = served.priced_cost
             tokens = served.usage.total
         try:
             await self.state.budgets.settle(ctx.reservation, cost, tokens)
@@ -841,8 +866,10 @@ class Pipeline:
                         else None
                     )
                     response = _cache_record(text, call.usage)
-                    await state.store.cache_put(ctx.tenant, scope, context_hash, prompt_hash, vector, response, name,
-                                                call.cost or Decimal(0), route.cache.ttl_s, ctx.id)  # fmt: skip
+                    meaning = meaning_key(request.last_user) if route.cache.semantic else None
+                    await state.store.cache_put(ctx.tenant, scope, context_hash, prompt_hash, vector, meaning,
+                                                response, name, call.cost or Decimal(0), route.cache.ttl_s,
+                                                ctx.id)  # fmt: skip
                 self._maybe_shadow(ctx, route_name, route, request, served, signals, True)
             elif withheld:
                 yield api.chunk(ctx.request_id, name, created, {}, finish)
@@ -887,20 +914,29 @@ class Pipeline:
                 "candidate_model": candidate, "task": signals.task, "primary_cost_usd": served.cost,
                 "primary_latency_ms": sum(c.latency_ms for c in served.calls),
             }  # fmt: skip
+            # shadow spend is reserved like a request, against the tenant's own budgets (never a team's or key's):
+            # a shadow call that would cross a hard limit is skipped, not charged afterwards
+            budgets = [b for b in await state.tenant_budgets(ctx.tenant) if b.scope == "tenant"]
+            output = request.max_tokens or DEFAULT_OUTPUT_ESTIMATE
+            estimate = state.catalog.cost(candidate, signals.prompt_tokens, output) or Decimal(0)
             try:
-                result, call = await self._call(
+                reservation = await state.budgets.reserve(budgets, estimate, signals.prompt_tokens + output, ctx.at)
+            except BudgetExceededError:
+                return
+            served_call: Call | None = None
+            try:
+                result, served_call = await self._call(
                     ctx, candidate, replace(request, stream=False), route, time.monotonic() + route.timeout_s
                 )
             except ProviderError as exc:
                 record["candidate_error"] = f"{exc.status} {exc.message[:80]}"
             else:
-                record.update(candidate_cost_usd=call.cost, candidate_latency_ms=call.latency_ms,
+                record.update(candidate_cost_usd=served_call.cost, candidate_latency_ms=served_call.latency_ms,
                               agreement=agreement(served.result.text, result.text, signals.task))  # fmt: skip
-                # shadow spend counts against the tenant's own budgets (never a team's or key's)
-                budgets = [b for b in await state.tenant_budgets(ctx.tenant) if b.scope == "tenant"]
-                if budgets and call.cost is not None:
-                    spent = Reservation(uuid.uuid4(), budgets, [period_start(b.period, ctx.at) for b in budgets])
-                    await state.budgets.settle(spent, call.cost, call.usage.total)
+            finally:
+                cost = served_call.cost if served_call is not None and served_call.cost is not None else Decimal(0)
+                used = served_call.usage.total if served_call is not None else 0
+                await state.budgets.settle(reservation, cost, used)
             state.writer.put("shadow", record)
 
     # ----------------------------------------------------------------------------- embeddings

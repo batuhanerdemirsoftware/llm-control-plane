@@ -13,7 +13,7 @@
   <tbody>
   {% for k in rows %}
     <tr class="{{ 'revoked' if k.revoked_at }}"><th>{{ k.name }}</th><td><code>{{ k.id }}</code></td><td>{{ k.team_name or '-' }}</td><td>{{ (k.routes or ['all routes']) | join(', ') }}</td><td class="n">{{ k.rpm ~ '/min' if k.rpm else 'default' }}</td><td>{{ k.created_at | when }}<br><span class="small">{{ k.created_by }}</span></td><td>{{ k.last_used_at | ago }}</td>
-    <td>{% if k.revoked_at %}Revoked {{ k.revoked_at | when }}{% elif can('admin') %}<form method="post" action="/keys/{{ k.id }}/revoke" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="danger">Revoke</button></form>{% endif %}</td></tr>
+    <td>{% if k.revoked_at %}Revoked {{ k.revoked_at | when }}{% elif can('admin') %}<form method="post" action="/keys/{{ k.id }}/revoke" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tenant" value="{{ tenant }}"><button type="submit" class="danger">Revoke</button></form>{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>
@@ -21,7 +21,7 @@
 <section class="panel narrow">
   <h2>Create a key</h2>
   <form method="post" action="/keys" class="stack">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tenant" value="{{ tenant }}">
     <label>Name<input name="name" required maxlength="80" placeholder="for example billing-worker-prod"></label>
     <label>Team<select name="team"><option value="">No team</option>{% for t in teams %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}</select></label>
     <fieldset><legend>Routes it may use (none ticked: all routes)</legend>

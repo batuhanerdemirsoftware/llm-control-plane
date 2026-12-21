@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -222,3 +223,56 @@ def test_dry_run_compares_planned_models_not_served_ones(catalog: Catalog) -> No
     moved = dry_run(rows, policy, stricter, router)
     assert moved.changed == 1 and moved.model_changes[("lyra-swift", "orion-xl")] == 1
     assert moved.estimated_cost > moved.estimated_current
+
+
+def test_meaning_key_separates_what_similarity_cannot() -> None:
+    from lcp.embeddings import embed, meaning_key
+
+    def cosine(a: str, b: str) -> float:
+        return sum(x * y for x, y in zip(embed(a), embed(b), strict=True))
+
+    approve = (
+        "Please check the account history for customer 4471 and confirm that we approve the refund request "
+        "for the March invoice of the annual business plan today"
+    )
+    deny = approve.replace("approve", "deny")
+    assert cosine(approve, deny) > 0.92  # similarity alone would serve one's answer for the other
+    assert meaning_key(approve) != meaning_key(deny)
+    assert meaning_key("10000 USD due") != meaning_key("90000 USD due")
+    assert meaning_key("Can I refund you?") != meaning_key("Can you refund me?")
+    assert meaning_key("Hi! How can I reset my passwords?") == meaning_key("how can i reset my password")
+
+
+@pytest.mark.anyio
+async def test_ttl_cache_stays_bounded() -> None:
+    from lcp.state import TTLCache
+
+    cache: TTLCache[str, None] = TTLCache(10.0, max_size=100)
+
+    async def missing() -> None:
+        return None
+
+    for i in range(1_000):
+        await cache.get(f"random-{i}", missing)
+    assert len(cache._values) <= 100
+
+
+@pytest.mark.anyio
+async def test_a_stream_holds_its_concurrency_slot_until_it_ends() -> None:
+    from types import SimpleNamespace
+
+    from lcp.gateway import _release_after
+
+    limiter = RateLimiter()
+    assert limiter.acquire("key:k", 1)
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"a"
+        yield b"b"
+
+    state = SimpleNamespace(limiter=limiter)
+    stream = _release_after(chunks(), state, "key:k")  # type: ignore[arg-type]
+    assert await stream.__anext__() == b"a"
+    assert not limiter.acquire("key:k", 1)  # still streaming: a second request of this key waits
+    assert [c async for c in stream] == [b"b"]
+    assert limiter.acquire("key:k", 1)  # released at the end

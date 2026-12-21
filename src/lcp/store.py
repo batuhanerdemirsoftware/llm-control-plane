@@ -42,6 +42,9 @@ def make_pool(url: str, min_size: int = 2, max_size: int = 20) -> AsyncConnectio
 Pool = AsyncConnectionPool[AsyncConnection[dict[str, Any]]]
 
 
+PENDING_TTL_S = 900  # an idempotency claim outlives any request (route timeouts are at most 600 s)
+
+
 @dataclass(frozen=True)
 class KeyRecord:
     """An API key as the gateway sees it."""
@@ -149,16 +152,14 @@ class Store:
         ids: list[int],
         periods: list[datetime],
         amounts: list[Decimal],
-        hard: list[Decimal | None],
         ttl_s: int,
     ) -> int:
         """Reserve on all budgets or none; 0, or the 1-based index of the budget that is exhausted."""
         async with self.pool.connection() as conn, conn.transaction():
             row = await (
                 await conn.execute(
-                    "select lcp.reserve_budgets(%s, %s::int[], %s::timestamptz[], %s::numeric[], %s::numeric[], %s) "
-                    "as r",
-                    (reservation, ids, periods, amounts, hard, ttl_s),
+                    "select lcp.reserve_budgets(%s, %s::int[], %s::timestamptz[], %s::numeric[], %s) as r",
+                    (reservation, ids, periods, amounts, ttl_s),
                 )
             ).fetchone()
         return int(row["r"]) if row else 0
@@ -200,16 +201,17 @@ class Store:
         return CacheEntry(row["id"], row["response"], row["model"], Decimal(row["cost_usd"]), 1.0) if row else None
 
     async def cache_semantic(
-        self, tenant: str, scope: str, context: str, vector: str, threshold: float
+        self, tenant: str, scope: str, context: str, vector: str, meaning: str, threshold: float
     ) -> CacheEntry | None:
-        """The nearest unexpired entry with the same context, if its cosine similarity reaches the threshold."""
+        """The nearest unexpired entry with the same context and content words, if similar enough."""
         async with self.pool.connection() as conn:
             row = await (
                 await conn.execute(
                     "select id, response, model, cost_usd, 1 - (embedding <=> %s::vector) as similarity "
                     "from lcp.cache_entries where tenant_id = %s and scope_key = %s and context_hash = %s "
-                    "and expires_at > now() and embedding is not null order by embedding <=> %s::vector limit 1",
-                    (vector, tenant, scope, context, vector),
+                    "and meaning_key = %s and expires_at > now() and embedding is not null "
+                    "order by embedding <=> %s::vector limit 1",
+                    (vector, tenant, scope, context, meaning, vector),
                 )
             ).fetchone()
         if row is None or float(row["similarity"]) < threshold:
@@ -223,6 +225,7 @@ class Store:
         context: str,
         prompt: str,
         vector: str | None,
+        meaning: str | None,
         response: dict[str, Any],
         model: str,
         cost: Decimal,
@@ -232,10 +235,10 @@ class Store:
         """Store an answer."""
         async with self.pool.connection() as conn:
             await conn.execute(
-                "insert into lcp.cache_entries (tenant_id, scope_key, context_hash, prompt_hash, embedding, response, "
-                "model, cost_usd, expires_at, source_request) values (%s, %s, %s, %s, %s::vector, %s, %s, %s, "
-                "now() + make_interval(secs => %s), %s)",
-                (tenant, scope, context, prompt, vector, Jsonb(response), model, cost, ttl_s, request_id),
+                "insert into lcp.cache_entries (tenant_id, scope_key, context_hash, prompt_hash, embedding, "
+                "meaning_key, response, model, cost_usd, expires_at, source_request) "
+                "values (%s, %s, %s, %s, %s::vector, %s, %s, %s, %s, now() + make_interval(secs => %s), %s)",
+                (tenant, scope, context, prompt, vector, meaning, Jsonb(response), model, cost, ttl_s, request_id),
             )
 
     async def cache_prune(self) -> int:
@@ -246,7 +249,11 @@ class Store:
 
     # ---------------------------------------------------------------------------- idempotency
     async def idem_begin(self, tenant: str, key: str, request_hash: str, ttl_s: int) -> dict[str, Any] | None:
-        """Claim a key; None if claimed now, else the existing row (state, request_hash, response...)."""
+        """Claim a key; None if claimed now, else the existing row (state, request_hash, response...).
+
+        A claim expires after PENDING_TTL_S (longer than any request may run), so a gateway that dies mid-request
+        does not leave the key answering 409 for a day; `idem_finish` extends a finished key to `ttl_s`.
+        """
         async with self.pool.connection() as conn, conn.transaction():
             await conn.execute(
                 "delete from lcp.idempotency where tenant_id = %s and key = %s and expires_at < now()", (tenant, key)
@@ -256,7 +263,7 @@ class Store:
                     "insert into lcp.idempotency (tenant_id, key, request_hash, state, expires_at) "
                     "values (%s, %s, %s, 'pending', now() + make_interval(secs => %s)) "
                     "on conflict do nothing returning key",
-                    (tenant, key, request_hash, ttl_s),
+                    (tenant, key, request_hash, min(ttl_s, PENDING_TTL_S)),
                 )
             ).fetchone()
             if row is not None:
@@ -270,13 +277,15 @@ class Store:
             ).fetchone()
         return existing or {"state": "pending", "request_hash": request_hash}
 
-    async def idem_finish(self, tenant: str, key: str, status_code: int, response: dict[str, Any]) -> None:
-        """Store the response for replays."""
+    async def idem_finish(
+        self, tenant: str, key: str, status_code: int, response: dict[str, Any], ttl_s: int = 86_400
+    ) -> None:
+        """Store the response for replays, kept for `ttl_s`."""
         async with self.pool.connection() as conn:
             await conn.execute(
-                "update lcp.idempotency set state = 'done', status_code = %s, response = %s "
-                "where tenant_id = %s and key = %s",
-                (status_code, Jsonb(response), tenant, key),
+                "update lcp.idempotency set state = 'done', status_code = %s, response = %s, "
+                "expires_at = now() + make_interval(secs => %s) where tenant_id = %s and key = %s",
+                (status_code, Jsonb(response), ttl_s, tenant, key),
             )
 
     async def idem_abort(self, tenant: str, key: str) -> None:

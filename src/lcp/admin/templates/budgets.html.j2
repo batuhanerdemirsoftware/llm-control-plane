@@ -12,7 +12,7 @@
   <p>Used {% if b.metric == 'usd' %}{{ b.used | usd }}{% else %}{{ b.used | num }}{% endif %}, about {% if b.metric == 'usd' %}{{ b.daily_rate | usd }}{% else %}{{ b.daily_rate | num }}{% endif %} a day; projected {% if b.metric == 'usd' %}{{ b.projected | usd }}{% else %}{{ b.projected | num }}{% endif %} by the end of the period.{% if b.exhausted_at %} <span class="warn-text">At this rate the hard limit is reached around {{ b.exhausted_at | when }} UTC.</span>{% endif %}</p>
   {% if can('owner') %}
   <form method="post" action="/budgets/{{ b.id }}" class="inline">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tenant" value="{{ tenant }}">
     <label>Soft limit <input name="soft" value="{{ b.soft_limit if b.soft_limit is not none else '' }}" size="10" inputmode="decimal"></label>
     <label>Hard limit <input name="hard" value="{{ b.hard_limit if b.hard_limit is not none else '' }}" size="10" inputmode="decimal"></label>
     <button type="submit">Save limits</button>
@@ -27,7 +27,7 @@
 <section class="panel narrow">
   <h2>Cached answers</h2>
   <p>Remove every cached answer of this tenant, for example after the knowledge behind them changed. New requests fill the cache again.</p>
-  <form method="post" action="/cache/purge"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="danger">Purge the cache</button></form>
+  <form method="post" action="/cache/purge"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tenant" value="{{ tenant }}"><button type="submit" class="danger">Purge the cache</button></form>
 </section>
 {% endif %}
 {% endblock %}

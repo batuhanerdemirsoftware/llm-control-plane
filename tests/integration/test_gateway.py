@@ -189,3 +189,59 @@ routes:
             r = await harness.chat(PLATFORM, {**support("How long do refunds take?"), "model": route, "stream": stream})
             assert r.status_code == 200, (route, stream, r.text)
             assert r.headers["x-lcp-route"] == route
+
+
+async def test_semantic_cache_never_reuses_an_answer_to_a_different_question(harness: Harness) -> None:
+    # these pairs score above the route's 0.92 similarity threshold on the hashed embedding
+    decision = (
+        "Please check the account history for customer 4471 and confirm that we {} the refund request for "
+        "the March invoice of the annual business plan today"
+    )
+    amount = ("Please check the account history for customer 4471 and confirm the invoice amount for the March "
+              "order of the annual business plan is {} USD today")  # fmt: skip
+    for first, second in ((decision.format("approve"), decision.format("deny")),
+                          (amount.format("10000"), amount.format("90000"))):  # fmt: skip
+        assert (await harness.chat(SUPPORT, support(first))).headers["x-lcp-cache"] == "miss"
+        assert (await harness.chat(SUPPORT, support(second))).headers["x-lcp-cache"] == "miss"
+    # a rewording with the same content words still hits
+    reworded = ("today, please confirm that we approve the refund request for the March invoice of the annual "
+                "business plan and check the account history for customer 4471!")  # fmt: skip
+    assert (await harness.chat(SUPPORT, support(reworded))).headers["x-lcp-cache"] == "hit_semantic"
+
+
+async def test_failed_authentications_are_limited_per_address_before_any_lookup(harness: Harness) -> None:
+    lookups = 0
+    original = harness.state.store.key
+
+    async def counted(key_id: str):  # type: ignore[no-untyped-def]
+        nonlocal lookups
+        lookups += 1
+        return await original(key_id)
+
+    harness.state.store.key = counted  # type: ignore[method-assign]
+    limit = harness.state.settings.auth_failures_per_minute
+    for i in range(limit):
+        wrong = {"authorization": f"Bearer lcp_zz{i:06d}_{'x' * 43}"}
+        assert (await harness.client.post("/v1/chat/completions", json=support("hi"), headers=wrong)).status_code == 401
+    stopped = await harness.client.post("/v1/chat/completions", json=support("hi"), headers={"authorization": f"Bearer lcp_zzzzzzzz_{'x' * 43}"})  # fmt: skip
+    assert stopped.status_code == 429 and "retry-after" in stopped.headers
+    assert lookups == limit  # the refused attempt cost no database lookup
+
+
+async def test_the_gateway_role_cannot_write_budget_usage_directly(harness: Harness, gateway_url: str) -> None:
+    import psycopg
+
+    with psycopg.connect(gateway_url) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute("update lcp.budget_usage set used = 0")
+    with psycopg.connect(gateway_url) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute("delete from lcp.budget_reservations")
+
+
+async def test_an_unfinished_idempotency_claim_expires_soon(harness: Harness) -> None:
+    from lcp.store import PENDING_TTL_S
+
+    assert await harness.state.store.idem_begin("ledgerleaf", "crashed-before-finishing", "h", 86_400) is None
+    (seconds,) = harness.sql(
+        "select extract(epoch from expires_at - now()) from lcp.idempotency where key = 'crashed-before-finishing'"
+    )[0]
+    assert float(seconds) <= PENDING_TTL_S

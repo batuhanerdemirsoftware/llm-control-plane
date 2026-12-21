@@ -2,7 +2,12 @@
 
 No model download and no network: it runs in the gateway in well under a millisecond. It finds rewordings that
 share most of their vocabulary ("How do I reset my password?" / "how can I reset my password"), not paraphrases
-with different words; the cache's similarity threshold is set high for that reason. A neural embedding model
+with different words; the cache's similarity threshold is set high for that reason.
+
+Similarity alone is not safe for reuse: "approve the refund" and "deny the refund", or 10,000 and 90,000 USD,
+score above any useful threshold. A semantic hit therefore also needs the same `meaning_key`: the set of content
+words must be equal (order, case, punctuation, greetings, articles and a plural "s" may differ; numbers,
+negations, pronouns and every other word may not). A neural embedding model
 behind the same interface is a drop-in replacement (see ARCHITECTURE.md, trade-offs).
 """
 
@@ -37,6 +42,17 @@ _FILLER = frozenset(
         "how",
     ]
 )
+
+
+_IGNORABLE = frozenset(["a", "an", "the", "please", "hi", "hello", "hey", "thanks", "thank", "pls"])
+
+
+def meaning_key(text: str) -> str:
+    """A hash of the text's content words as a set; two prompts may share a cached answer only if it is equal."""
+    words = {
+        w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in _WORD.findall(text.lower())
+    }
+    return hashlib.sha256(" ".join(sorted(words - _IGNORABLE)).encode()).hexdigest()
 
 
 def embed(text: str, dimensions: int = 384) -> list[float]:

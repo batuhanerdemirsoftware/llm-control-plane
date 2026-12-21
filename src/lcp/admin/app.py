@@ -166,11 +166,15 @@ def create_app(
         )
         return HTMLResponse(body, status)
 
-    async def form(request: Request) -> dict[str, str]:
+    async def form(request: Request, tenant: str | None = None) -> dict[str, str]:
         data = {k: str(v) for k, v in (await request.form()).items()}
         expected = request.session.get("csrf", "")
         if not expected or not hmac.compare_digest(data.get("csrf", ""), expected):
             raise Forbidden("The form expired or came from another site. Reload the page and try again.")
+        # every tenant form carries the tenant it was shown for: switching tenant in another tab must not send
+        # this form's change to the other tenant
+        if tenant is not None and data.get("tenant") != tenant:
+            raise Forbidden("This form belongs to another tenant than the one now selected. Reload the page.")
         return data
 
     async def chrome(request: Request, tenant: str, role: Role) -> dict[str, Any]:
@@ -369,11 +373,12 @@ def create_app(
 
     @app.post("/audit/verify")
     async def audit_verify(request: Request) -> Response:
-        _user, _tenant, _role = await tenant_for(request)
-        await form(request)
+        # the chain spans every tenant: admins only, and the page shows the verdict, not the global event count
+        _user, tenant, _role = await tenant_for(request, Role.admin)
+        await form(request, tenant)
         result = await asyncio.to_thread(verify_chain, settings.database_url)
         request.session["verified"] = {
-            "ok": result.ok, "events": result.events, "problem": result.message,
+            "ok": result.ok, "problem": result.message,
             "at": datetime.now(UTC).isoformat(timespec="seconds"),
         }  # fmt: skip
         return RedirectResponse("/audit", status_code=303)
@@ -395,7 +400,7 @@ def create_app(
     @app.post("/review/{item_id}")
     async def review_decide(request: Request, item_id: int) -> Response:
         user, tenant, _role = await tenant_for(request, Role.admin)
-        data = await form(request)
+        data = await form(request, tenant)
         decision = data.get("decision")
         if decision not in ("approved", "dismissed"):
             raise Forbidden("Unknown decision.")
@@ -422,6 +427,9 @@ def create_app(
     @app.get("/keys")
     async def keys(request: Request) -> Response:
         _user, tenant, role = await tenant_for(request)
+        return await keys_page(request, tenant, role)
+
+    async def keys_page(request: Request, tenant: str, role: Role, created: dict[str, str] | None = None) -> Response:
         async with request.app.state.pool.connection() as conn:
             rows = await q.keys(conn, tenant)
             teams = await q.teams(conn, tenant)
@@ -430,7 +438,6 @@ def create_app(
         active = next((p for p in policies if p["is_active"]), None)
         if active:
             routes = sorted(parse_policy(active["document"]).routes)
-        created = request.session.pop("created_key", None)
         return page(
             request,
             "keys.html.j2",
@@ -446,8 +453,8 @@ def create_app(
 
     @app.post("/keys")
     async def key_create(request: Request) -> Response:
-        user, tenant, _role = await tenant_for(request, Role.admin)
-        data = await form(request)
+        user, tenant, role = await tenant_for(request, Role.admin)
+        data = await form(request, tenant)
         name = data.get("name", "").strip()[:80]
         if not name:
             flash(request, "Give the key a name so you can recognise it later.", "warn")
@@ -477,13 +484,13 @@ def create_app(
                 "created",
                 {"key": key_id, "name": name, "routes": routes, "team": team, "rpm": rpm},
             )
-        request.session["created_key"] = {"id": key_id, "name": name, "key": full}
-        return RedirectResponse("/keys", status_code=303)
+        # shown once, in this response: the session cookie is signed, not encrypted, so the key never goes there
+        return await keys_page(request, tenant, role, {"id": key_id, "name": name, "key": full})
 
     @app.post("/keys/{key_id}/revoke")
     async def key_revoke(request: Request, key_id: str) -> Response:
         user, tenant, _role = await tenant_for(request, Role.admin)
-        await form(request)
+        await form(request, tenant)
         async with request.app.state.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 "update lcp.api_keys set revoked_at = now(), revoked_by = %s where id = %s and tenant_id = %s "
@@ -524,7 +531,7 @@ def create_app(
     @app.post("/policy")
     async def policy_submit(request: Request) -> Response:
         user, tenant, role = await tenant_for(request, Role.admin)
-        data = await form(request)
+        data = await form(request, tenant)
         text, note, intent = data.get("document", ""), data.get("note", "").strip()[:200], data.get("intent", "check")
         catalog: Catalog = request.app.state.catalog
         draft: dict[str, Any] = {"text": text, "note": note}
@@ -557,7 +564,7 @@ def create_app(
     @app.post("/policy/{version}/activate")
     async def policy_activate(request: Request, version: int) -> Response:
         user, tenant, _role = await tenant_for(request, Role.admin)
-        await form(request)
+        await form(request, tenant)
         async with request.app.state.pool.connection() as conn, conn.transaction():
             row = await (
                 await conn.execute(
@@ -566,7 +573,11 @@ def create_app(
             ).fetchone()
             if row is None:
                 raise Forbidden("No such policy version.")
-            parse_policy(row["document"], request.app.state.catalog)  # still valid against today's catalog
+            try:
+                parse_policy(row["document"], request.app.state.catalog)  # still valid against today's catalog
+            except PolicyError as exc:
+                flash(request, f"Version {version} no longer validates: {'; '.join(exc.problems)}", "bad")
+                return RedirectResponse("/policy", status_code=303)
             await conn.execute(
                 "update lcp.policies set is_active = false where tenant_id = %s and is_active", (tenant,)
             )
@@ -590,7 +601,7 @@ def create_app(
     @app.post("/budgets/{budget_id}")
     async def budget_update(request: Request, budget_id: int) -> Response:
         user, tenant, _role = await tenant_for(request, Role.owner)
-        data = await form(request)
+        data = await form(request, tenant)
         try:
             soft = Decimal(data["soft"]) if data.get("soft") else None
             hard = Decimal(data["hard"]) if data.get("hard") else None
@@ -624,7 +635,7 @@ def create_app(
     @app.post("/cache/purge")
     async def cache_purge(request: Request) -> Response:
         user, tenant, _role = await tenant_for(request, Role.owner)
-        await form(request)
+        await form(request, tenant)
         async with request.app.state.pool.connection() as conn, conn.transaction():
             cur = await conn.execute("delete from lcp.cache_entries where tenant_id = %s", (tenant,))
             await audit(conn, tenant, user.email, "cache", "purged", {"entries": cur.rowcount})

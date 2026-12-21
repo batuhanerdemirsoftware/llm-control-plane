@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 import structlog
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from opentelemetry import context as otel_context
 from opentelemetry import propagate
 from prometheus_client import generate_latest
@@ -39,6 +39,15 @@ from lcp.telemetry import current_trace_id, init_tracing, tracer
 
 log = structlog.get_logger(__name__)
 _tracer = tracer("lcp.gateway")
+
+
+async def _release_after(chunks: Any, state: GatewayState, slot: str) -> AsyncIterator[Any]:
+    """Pass a stream's chunks through and release its concurrency slot when it ends, fails or is cancelled."""
+    try:
+        async for chunk in chunks:
+            yield chunk
+    finally:
+        state.limiter.release(slot)
 
 
 async def read_limited(request: Request, limit: int) -> bytes:
@@ -108,11 +117,19 @@ def create_app(
         state: GatewayState = request.app.state.lcp
         header = request.headers.get("authorization", "")
         token = header[7:].strip() if header.lower().startswith("bearer ") else request.headers.get("x-api-key", "")
+        # failed authentications per client address are limited before any lookup, so guessing key ids costs
+        # neither database queries nor memory (behind a proxy this is the proxy's address: limit there too)
+        client = f"auth-fail:{request.client.host if request.client else '-'}"
+        failures_rpm = state.settings.auth_failures_per_minute
+        if wait := state.limiter.peek(client, failures_rpm):
+            raise api.APIError(429, "too many failed authentications from this address", "rate_limit_exceeded",
+                               "rate_limit_error", {"retry-after": str(max(1, round(wait)))})  # fmt: skip
         parsed = parse_key(token)
-        if parsed is None:
-            raise api.APIError(401, "missing or malformed API key", "invalid_api_key", "authentication_error")
-        key = await state.key(parsed[0])
-        if key is None or key.revoked or not verify_secret(state.pepper, parsed[1], key.secret_hash):
+        key = await state.key(parsed[0]) if parsed is not None else None
+        if parsed is None or key is None or key.revoked or not verify_secret(state.pepper, parsed[1], key.secret_hash):
+            state.limiter.check(client, failures_rpm)
+            if parsed is None:
+                raise api.APIError(401, "missing or malformed API key", "invalid_api_key", "authentication_error")
             raise api.APIError(401, "invalid or revoked API key", "invalid_api_key", "authentication_error")
         return key
 
@@ -156,9 +173,15 @@ def create_app(
                         raise api.APIError(503, "this tenant has no valid active policy", "no_policy", "server_error")
                     pipeline: Pipeline = request.app.state.pipeline
                     ctx = pipeline.new_ctx(key, active.version, active.policy, current_trace_id())
-                    return await serve(pipeline, ctx, body)
+                    response = await serve(pipeline, ctx, body)
+                    if isinstance(response, StreamingResponse):
+                        # a stream holds its slot until its last chunk, not until the handler returns
+                        response.body_iterator = _release_after(response.body_iterator, state, slot)
+                        slot = ""
+                    return response
                 finally:
-                    state.limiter.release(slot)
+                    if slot:
+                        state.limiter.release(slot)
         finally:
             otel_context.detach(token)
 

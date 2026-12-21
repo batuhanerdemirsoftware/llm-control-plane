@@ -4,7 +4,7 @@
 <div class="policy">
 <section class="editor">
   <form method="post" action="/policy" class="stack">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tenant" value="{{ tenant }}">
     <label for="document">Policy document (YAML)</label>
     <textarea id="document" name="document" rows="34" spellcheck="false" {{ 'readonly' if not can('admin') }}>{{ draft.text }}</textarea>
     {% if can('admin') %}
@@ -46,7 +46,7 @@
     <table class="dense"><tbody>
     {% for v in versions %}
       <tr><td class="n">v{{ v.version }}</td><td>{{ v.note or '-' }}<br><span class="small">{{ v.created_by }}, {{ v.created_at | when }}</span></td>
-      <td>{% if v.is_active %}<strong>active</strong>{% elif can('admin') %}<form method="post" action="/policy/{{ v.version }}/activate" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="quiet">Roll back to this</button></form>{% endif %}</td></tr>
+      <td>{% if v.is_active %}<strong>active</strong>{% elif can('admin') %}<form method="post" action="/policy/{{ v.version }}/activate" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tenant" value="{{ tenant }}"><button type="submit" class="quiet">Roll back to this</button></form>{% endif %}</td></tr>
     {% endfor %}
     </tbody></table>
   </section>

@@ -17,6 +17,6 @@ capture pdftoppm -r 110 -f 1 -l 2 -png "/reports/$(basename "$run")/report.pdf" 
 capture python capture.py cover
 capture python capture.py shots
 capture python capture.py gif
-cp "$run/report.pdf" docs/sample-report.pdf
+cp "$run/report.pdf" docs/sample-report.pdf && cp "$run/report.json" docs/sample-report.json
 rm -rf "$pages"
 echo "media written to docs/media from $run"

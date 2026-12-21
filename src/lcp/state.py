@@ -30,11 +30,23 @@ V = TypeVar("V")
 class TTLCache[K, V]:
     """A small cache of async lookups; concurrent misses for one key share one lookup."""
 
-    def __init__(self, ttl_s: float, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, ttl_s: float, clock: Callable[[], float] = time.monotonic, max_size: int = 10_000) -> None:
         self.ttl_s = ttl_s
+        self.max_size = max_size
         self._clock = clock
         self._values: dict[K, tuple[float, V]] = {}
         self._pending: dict[K, asyncio.Future[V]] = {}
+
+    def _store(self, key: K, value: V) -> None:
+        """Insert, bounded: expired entries go first, then the oldest (lookups of random key ids cannot grow it)."""
+        self._values.pop(key, None)
+        if len(self._values) >= self.max_size:
+            now = self._clock()
+            for old in [k for k, (at, _) in self._values.items() if now - at >= self.ttl_s]:
+                del self._values[old]
+            while len(self._values) >= self.max_size:
+                del self._values[next(iter(self._values))]
+        self._values[key] = (self._clock(), value)
 
     async def get(self, key: K, load: Callable[[], Awaitable[V]]) -> V:
         """The cached value, or load it."""
@@ -54,7 +66,7 @@ class TTLCache[K, V]:
             raise
         finally:
             self._pending.pop(key, None)
-        self._values[key] = (self._clock(), value)
+        self._store(key, value)
         future.set_result(value)
         return value
 

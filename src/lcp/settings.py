@@ -23,6 +23,7 @@ class Settings(BaseSettings):
 
     # limits
     max_body_bytes: int = 1_000_000
+    auth_failures_per_minute: int = 30  # per client address, before any key lookup
     max_messages: int = 256
     default_rpm: int = 600
     tenant_rpm: int = 3000

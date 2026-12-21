@@ -1,9 +1,9 @@
 {% extends "base.html.j2" %}
 {% block content %}
 <header class="head"><h1>Audit log</h1>
-  <form method="post" action="/audit/verify"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Verify the whole chain</button></form></header>
+  {% if can("admin") %}<form method="post" action="/audit/verify"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tenant" value="{{ tenant }}"><button type="submit">Verify the whole chain</button></form>{% endif %}</header>
 {% if verified %}
-<p class="flash {{ 'ok' if verified.ok else 'bad' }}" role="status">{% if verified.ok %}Chain intact: {{ verified.events | num }} events checked at {{ verified.at }}.{% else %}{{ verified.problem }}. Events after that point cannot be trusted.{% endif %}</p>
+<p class="flash {{ 'ok' if verified.ok else 'bad' }}" role="status">{% if verified.ok %}Chain intact: every event recomputed and linked, checked at {{ verified.at }}.{% else %}{{ verified.problem }}. Events after that point cannot be trusted.{% endif %}</p>
 {% endif %}
 <p class="sub">Every event carries the hash of the one before it, so changing or deleting an event breaks every later hash. Showing this tenant's latest 200 events.</p>
 <table class="dense">

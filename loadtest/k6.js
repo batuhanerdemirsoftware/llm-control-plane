@@ -2,13 +2,31 @@
 // Run with ./loadtest/run.sh (it starts k6 in a container on the compose networks and writes the results).
 import http from 'k6/http';
 import { check } from 'k6';
-import { Trend, Rate } from 'k6/metrics';
+import { Trend, Rate, Gauge } from 'k6/metrics';
 import exec from 'k6/execution';
 
 const GATEWAY = __ENV.GATEWAY || 'http://gateway:8000';
 const SIM = __ENV.SIM || 'http://simprov:9000';
 const KEY = JSON.parse(open('/keys/demo-keys.json'))['loadtest/k6'].key;
 const RATE = Number(__ENV.RATE || 40);
+const METRICS_TOKEN = open('/keys/metrics-token').trim();
+// the gateway's own counters (final outcome per call), read when the outage starts and ends (deltas = the outage)
+const outage = {
+  fallbacksStart: new Gauge('outage_fallbacks_start'), fallbacksEnd: new Gauge('outage_fallbacks_end'),
+  skippedStart: new Gauge('outage_breaker_skipped_start'), skippedEnd: new Gauge('outage_breaker_skipped_end'),
+  failedStart: new Gauge('outage_provider_failures_start'), failedEnd: new Gauge('outage_provider_failures_end'),
+};
+
+function counters() {
+  const text = http.get(`${GATEWAY}/metrics`, { headers: { authorization: `Bearer ${METRICS_TOKEN}` } }).body;
+  const sum = (test) => text.split('\n').filter((l) => !l.startsWith('#') && test(l))
+    .reduce((acc, l) => acc + Number(l.trim().split(' ').pop()), 0);
+  return {
+    fallbacks: sum((l) => l.startsWith('lcp_fallbacks_total')),
+    skipped: sum((l) => l.startsWith('lcp_provider_errors_total') && l.includes('provider="sim-openai"') && l.includes('status="breaker_open"')),
+    failed: sum((l) => l.startsWith('lcp_provider_errors_total') && l.includes('provider="sim-openai"') && !l.includes('status="breaker_open"')),
+  };
+}
 const PHASE = Number(__ENV.PHASE_S || 30);
 
 const PHASES = ['direct_echo', 'gateway_echo', 'gateway_echo_cached', 'gateway_mini', 'gateway_mini_cached',
@@ -66,8 +84,16 @@ export function failover() {
 }
 
 const admin = { headers: { 'content-type': 'application/json', authorization: `Bearer ${__ENV.SIM_ADMIN_TOKEN}` } };
-export function outageStart() { http.post(`${SIM}/_sim/faults`, JSON.stringify({ 'sim-openai': { error_rate: 1.0, status: 503 } }), admin); }
-export function outageEnd() { http.post(`${SIM}/_sim/faults`, JSON.stringify({}), admin); }
+export function outageStart() {
+  const c = counters();
+  outage.fallbacksStart.add(c.fallbacks); outage.skippedStart.add(c.skipped); outage.failedStart.add(c.failed);
+  http.post(`${SIM}/_sim/faults`, JSON.stringify({ 'sim-openai': { error_rate: 1.0, status: 503 } }), admin);
+}
+export function outageEnd() {
+  http.post(`${SIM}/_sim/faults`, JSON.stringify({}), admin);
+  const c = counters();
+  outage.fallbacksEnd.add(c.fallbacks); outage.skippedEnd.add(c.skipped); outage.failedEnd.add(c.failed);
+}
 
 export function handleSummary(data) {
   return { '/out/k6-summary.json': JSON.stringify(data, null, 1) };
