@@ -76,8 +76,12 @@ jobs:
           curl -fsS localhost:16686/api/services | jq -e '.data | index("lcp-gateway") and index("simulated-providers")'
       - name: Prometheus scrapes the gateway
         run: |
-          curl -fsS --retry 10 --retry-delay 2 --retry-all-errors 'localhost:9090/api/v1/query?query=up{job="lcp-gateway"}' \
-            | jq -e '.data.result[0].value[1] == "1"'
+          for i in $(seq 1 30); do
+            curl -fsS -G localhost:9090/api/v1/query --data-urlencode 'query=up{job="lcp-gateway"}' \
+              | jq -e '.data.result[0].value[1] == "1"' && exit 0
+            sleep 2
+          done
+          exit 1
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
