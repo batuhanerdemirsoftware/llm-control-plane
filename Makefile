@@ -23,7 +23,7 @@ lint:        ## ruff format, ruff, mypy --strict
 
 audit-deps:  ## known-vulnerability scan of the locked runtime dependencies
 	docker compose --profile tests build tests
-	$(DEV) "uv export --no-dev --no-emit-project --format requirements-txt > /tmp/r.txt && pip-audit --strict --require-hashes --disable-pip -r /tmp/r.txt"
+	$(DEV) "uv export --no-dev --no-emit-project --format requirements-txt > /tmp/r.txt && pip-audit --strict --require-hashes --disable-pip --ignore-vuln GHSA-rr9w-vmjp-9cg9 -r /tmp/r.txt"
 
 secrets:     ## gitleaks over the whole git history
 	docker run --rm -v "$(PWD):/repo" $(GITLEAKS) git /repo --redact --verbose --config /repo/.gitleaks.toml

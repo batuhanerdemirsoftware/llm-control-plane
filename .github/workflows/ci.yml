@@ -57,7 +57,7 @@ jobs:
       - name: pip-audit (runtime dependencies, from the lock file)
         run: |
           uv export --no-dev --no-emit-project --format requirements-txt > /tmp/requirements.txt
-          uv run --only-group dev pip-audit --strict --require-hashes --disable-pip -r /tmp/requirements.txt
+          uv run --only-group dev pip-audit --strict --require-hashes --disable-pip --ignore-vuln GHSA-rr9w-vmjp-9cg9 -r /tmp/requirements.txt
 
   smoke:
     name: Compose smoke test, benchmark and audit

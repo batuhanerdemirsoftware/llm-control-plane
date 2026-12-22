@@ -3,6 +3,8 @@
 # authentication, network isolation, then a short benchmark and audit through the gateway.
 set -eu
 cd "$(dirname "$0")/.."
+# The runner bind-mounts ./reports; create it first, or Docker creates it owned by root.
+mkdir -p reports && chmod a+rwx reports
 G=http://127.0.0.1:8760
 fail() { echo "SMOKE FAIL: $*" >&2; exit 1; }
 
@@ -44,7 +46,6 @@ print('network isolation ok')"
 docker compose --profile tools run --rm -T runner lcp verify-log | tee /tmp/lcp-smoke.v
 grep -qi 'ok\|intact\|verified' /tmp/lcp-smoke.v || fail "audit chain"
 
-mkdir -p reports && chmod a+rwx reports
 docker compose --profile tools run --rm -T runner lcp bench --dry-run --limit 10 --out /reports/smoke --models orion-mini lyra-swift vega-lite
 docker compose --profile tools run --rm -T runner lcp audit --limit 120 --no-pdf --out /reports/smoke | tee /tmp/lcp-smoke.a
 grep -q 'cost per 1k' /tmp/lcp-smoke.a || fail "audit did not finish"
